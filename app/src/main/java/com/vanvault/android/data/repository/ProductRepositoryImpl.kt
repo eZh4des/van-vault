@@ -1,24 +1,24 @@
 package com.vanvault.android.data.repository
 
 import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
-import com.google.firebase.database.Query
+import com.google.firebase.database.ValueEventListener
 import com.vanvault.android.domain.model.Money
 import com.vanvault.android.domain.model.Product
 import com.vanvault.android.domain.repository.ProductLookupResult
 import com.vanvault.android.domain.repository.ProductRepository
 import com.vanvault.android.domain.repository.ProductSearchResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.tasks.await
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /**
  * Implementación Firebase de [ProductRepository].
@@ -28,12 +28,15 @@ import kotlin.coroutines.resumeWithException
  *  - Expone el modelo de dominio ([Product] con [Money]).
  *  - La UI solo conoce la interfaz del dominio (orthogonality / The Pragmatic Programmer).
  *
- * Esquema Firebase:
- *   inventory/{name}            -> { model, quantity, unitPrice }
- *   searchIndex/{token}/{name} -> true
+ * Esquema Firebase (compatibilidad dual — Decisión A3):
+ *   inventory/{name}            -> { model, quantity, unitPrice }        (formato stock.json)
+ *   inventory/{pushId}          -> { name, modelOrBarcode, quantity, unitPrice } (legacy)
+ *   searchIndex/{token}/{key}   -> true
+ *
+ * Todas las mutaciones ([save], [update], [delete]) actualizan `inventory` y `searchIndex`
+ * atómicamente mediante un único `database.getReference().updateChildren(updates)`.
  *
  * DI: Hilt inyecta [FirebaseDatabase] desde [com.vanvault.android.di.FirebaseModule].
- * Las rutas son constantes (no necesitan ser inyectadas — son detalles de impl).
  */
 @Singleton
 class ProductRepositoryImpl @Inject constructor(
@@ -42,12 +45,13 @@ class ProductRepositoryImpl @Inject constructor(
 
     override fun observeInventory(): Flow<List<Product>> = callbackFlow {
         val ref = database.getReference(INVENTORY_PATH)
-        val listener = ref.addValueEventListener(object : com.google.firebase.database.ValueEventListener {
+        val listener = ref.addValueEventListener(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 val products = snapshot.children.mapNotNull { it.toDomainOrNull() }
                 trySend(products)
             }
-            override fun onCancelled(error: com.google.firebase.database.DatabaseError) {
+
+            override fun onCancelled(error: DatabaseError) {
                 close(error.toException())
             }
         })
@@ -64,22 +68,27 @@ class ProductRepositoryImpl @Inject constructor(
             }
             val keys = organizeCandidates(intersectAll(keySets))
 
-            // 2) Si el index esta vacio o no matchea, fallback a busqueda lineal
-            //    en /inventory. Esto soporta datos legacy que fueron subidos
-            //    sin searchIndex (ej. import manual desde Firebase Console
-            //    o REST API). Tambien cubre el caso donde el index y los
-            //    productos no estan sincronizados.
-            val products = if (keys.isNotEmpty()) {
+            // 2) Si el index esta vacio o no devuelve productos vigentes, fallback a
+            //    busqueda lineal en /inventory (soporta datos legacy sin searchIndex).
+            val indexedProducts = if (keys.isNotEmpty()) {
                 val page = keys.take(limit)
                 coroutineScope {
                     page.map { key -> async { readProduct(key) } }.awaitAll().filterNotNull()
                 }
+            } else {
+                emptyList()
+            }
+
+            val products = if (indexedProducts.isNotEmpty()) {
+                indexedProducts
             } else {
                 linearSearch(words, limit)
             }
 
             if (products.isEmpty()) ProductSearchResult.Empty
             else ProductSearchResult.Success(products, hasMore = products.size >= limit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             ProductSearchResult.Error(e.message ?: "No se pudo consultar el inventario")
         }
@@ -114,6 +123,8 @@ class ProductRepositoryImpl @Inject constructor(
         return try {
             val product = readProduct(key)
             if (product == null) ProductLookupResult.NotFound else ProductLookupResult.Found(product)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             ProductLookupResult.Error(e.message ?: "No se pudo consultar el inventario")
         }
@@ -124,81 +135,94 @@ class ProductRepositoryImpl @Inject constructor(
     override suspend fun save(product: Product): Result<Unit> = runCatching {
         val key = normalizeProductKey(product.name)
             ?: throw IllegalArgumentException("Nombre inválido para guardar")
-        val dto = mapOf(
-            "model" to product.modelOrBarcode,
-            "quantity" to product.quantity,
-            "unitPrice" to (product.unitPrice.cents / 100.0)
-        )
-        database.getReference(INVENTORY_PATH).child(key).setValue(dto).await()
-        writeIndex(product, key)
-    }
+        val updates = mutableMapOf<String, Any?>()
+        // Limpiar posibles tokens obsoletos si existía un producto previo con la misma key
+        collectIndexRemovals(productKeys = setOf(key), into = updates)
+        updates["$INVENTORY_PATH/$key"] = product.toFirebaseDto()
+        for (path in searchIndexPaths(key, product.modelOrBarcode, INDEX_PATH)) {
+            updates[path] = true
+        }
+        database.getReference().updateChildren(updates).await()
+        Unit
+    }.onFailure { if (it is CancellationException) throw it }
 
     override suspend fun update(product: Product): Result<Unit> = runCatching {
         val newKey = normalizeProductKey(product.name)
             ?: throw IllegalArgumentException("Nombre inválido para actualizar")
 
-        // Detectar rename: si la key nueva difiere del id actual, hay que
-        // reescribir el searchIndex (borrar tokens viejos, crear nuevos).
-        val oldKey = product.id.takeIf { it.isNotBlank() }?.let { normalizeProductKey(it) }
+        // Preservar la key exacta existente en RTDB (soporta keys normalizadas y Push-IDs legacy).
+        val oldKey = product.id.takeIf { it.isNotBlank() }
         val isRename = oldKey != null && oldKey != newKey
 
-        val dto = mapOf(
-            "model" to product.modelOrBarcode,
-            "quantity" to product.quantity,
-            "unitPrice" to (product.unitPrice.cents / 100.0)
-        )
-
-        if (isRename) {
-            // oldKey es no-null garantizado por la condicion de isRename.
-            val safeOldKey = oldKey!!
-            // Rename en Firebase: borrar viejo, escribir nuevo
-            database.getReference(INVENTORY_PATH).child(safeOldKey).removeValue().await()
-            database.getReference(INVENTORY_PATH).child(newKey).setValue(dto).await()
-            removeIndexFor(safeOldKey)
-        } else {
-            database.getReference(INVENTORY_PATH).child(newKey).setValue(dto).await()
-        }
-        // Reindexar con el nombre/modelo actuales
-        writeIndex(product, newKey)
-    }
-
-    /**
-     * Elimina las entradas del searchIndex que apuntan a un producto.
-     * Útil cuando se renombra o elimina un producto.
-     *
-     * Implementación: scan completo del searchIndex. Para nuestro tamaño
-     * (~400 tokens) es eficiente. Si creciera a millones, usaríamos un
-     * Map<token, Set<productKey>> en memoria o Algolia/Elastic.
-     */
-    private suspend fun removeIndexFor(productKey: String) {
-        val ref = database.getReference(INDEX_PATH)
-        val snapshot = ref.get().await()
         val updates = mutableMapOf<String, Any?>()
-        for (tokenSnap in snapshot.children) {
-            if (tokenSnap.hasChild(productKey)) {
-                updates["${tokenSnap.key}/$productKey"] = null
-            }
+
+        // 1) Limpiar entradas anteriores del searchIndex para oldKey y tokens obsoletos de newKey.
+        val keysToClean = buildSet {
+            if (oldKey != null) add(oldKey)
+            add(newKey)
         }
-        if (updates.isNotEmpty()) {
-            database.getReference().updateChildren(updates).await()
+        collectIndexRemovals(productKeys = keysToClean, into = updates)
+
+        // 2) Eliminar nodo anterior en /inventory si se renombró (o migró desde Push-ID).
+        if (isRename) {
+            updates["$INVENTORY_PATH/$oldKey"] = null
         }
-    }
+
+        // 3) Escribir el producto actualizado en /inventory/{newKey}.
+        updates["$INVENTORY_PATH/$newKey"] = product.toFirebaseDto()
+
+        // 4) Escribir entradas vigentes del searchIndex (sobrescribe cualquier null de tokens que siguen activos).
+        for (path in searchIndexPaths(newKey, product.modelOrBarcode, INDEX_PATH)) {
+            updates[path] = true
+        }
+
+        // 5) Aplicar todos los cambios atómicamente en un único updateChildren.
+        database.getReference().updateChildren(updates).await()
+        Unit
+    }.onFailure { if (it is CancellationException) throw it }
 
     override suspend fun delete(id: String): Result<Unit> = runCatching {
-        database.getReference(INVENTORY_PATH).child(id).removeValue().await()
-        // Limpiar entradas del searchIndex para que la busqueda no devuelva
-        // un producto que ya no existe.
-        removeIndexFor(id)
-    }
+        require(id.isNotBlank()) { "ID de producto inválido para eliminar" }
+        val updates = mutableMapOf<String, Any?>(
+            "$INVENTORY_PATH/$id" to null
+        )
+        collectIndexRemovals(productKeys = setOf(id), into = updates)
+        database.getReference().updateChildren(updates).await()
+        Unit
+    }.onFailure { if (it is CancellationException) throw it }
 
     // ---------- Internals ----------
+
+    /**
+     * Recolecta en [into] las rutas `"$INDEX_PATH/{token}/{productKey}" = null`
+     * para todas las entradas del `searchIndex` que apunten a cualquiera de [productKeys].
+     *
+     * Permite combinar la limpieza del índice con cambios en `/inventory`
+     * dentro de un único `updateChildren` atómico.
+     */
+    private suspend fun collectIndexRemovals(
+        productKeys: Set<String>,
+        into: MutableMap<String, Any?>
+    ) {
+        if (productKeys.isEmpty()) return
+        val snapshot = database.getReference(INDEX_PATH).get().await()
+        for (tokenSnap in snapshot.children) {
+            val token = tokenSnap.key ?: continue
+            for (productKey in productKeys) {
+                if (tokenSnap.hasChild(productKey)) {
+                    into["$INDEX_PATH/$token/$productKey"] = null
+                }
+            }
+        }
+    }
 
     private suspend fun keysForWordPrefix(prefix: String): Set<String> {
         val snapshot = database.getReference(INDEX_PATH)
             .orderByKey()
             .startAt(prefix)
             .endAt(prefix + "\uf8ff")
-            .fetch()
+            .get()
+            .await()
         val keys = linkedSetOf<String>()
         for (word in snapshot.children) {
             for (productKey in word.children) productKey.key?.let(keys::add)
@@ -207,49 +231,57 @@ class ProductRepositoryImpl @Inject constructor(
     }
 
     private suspend fun readProduct(key: String): Product? {
-        val snap = database.getReference(INVENTORY_PATH).child(key).fetch()
+        val snap = database.getReference(INVENTORY_PATH).child(key).get().await()
         return snap.toDomainOrNull()
     }
 
-    /**
-     * Escribe (o sobrescribe) las entradas del índice invertido para este producto.
-     *
-     * Crea `searchIndex/{token}/{productKey}: true` para CADA token del nombre + modelo.
-     * Esto permite que `search(query)` haga `orderByKey().startAt(token)` y
-     * resuelva en O(log n) en lugar de O(n).
-     *
-     * Si [ModelOrBarcode] cambia, los tokens viejos del modelo quedan como basura
-     * (mitigado en M2 con `update()`). Por ahora aceptable.
-     */
-    private suspend fun writeIndex(product: Product, key: String) {
-        val tokens = tokenize(product.name) + tokenize(product.modelOrBarcode)
-        if (tokens.isEmpty()) return
-        val updates = mutableMapOf<String, Any>()
-        for (token in tokens) {
-            updates["$INDEX_PATH/$token/$key"] = true
-        }
-        database.getReference().updateChildren(updates).await()
-    }
+    private fun Product.toFirebaseDto(): Map<String, Any> = mapOf(
+        "name" to name.trim(),
+        "model" to modelOrBarcode,
+        "quantity" to quantity,
+        "unitPrice" to (unitPrice.cents / 100.0)
+    )
 
+    /**
+     * Mapea un nodo de `/inventory/{key}` a [Product] con compatibilidad dual (Decisión A3):
+     *  - Formato `stock.json`: key = nombre normalizado, hijos `model`, `quantity`, `unitPrice`.
+     *  - Formato legacy Push-ID: hijo `name` (fallback a `key`), hijo `modelOrBarcode`
+     *    (fallback cuando `model` es null/blank), `quantity`, `unitPrice`.
+     *
+     * Siempre preserva `id = key` para que [update] y [delete] operen correctamente sobre
+     * registros Push-ID existentes y registros con key normalizada.
+     */
     private fun DataSnapshot.toDomainOrNull(): Product? {
         if (!exists()) return null
-        val name = key ?: return null
-        val model = child("model").getValue(String::class.java).orEmpty()
-        val quantity = (child("quantity").value as? Number)?.toInt() ?: 0
-        val unitPriceCents = ((child("unitPrice").value as? Number)?.toDouble() ?: 0.0)
+        val snapshotKey = key ?: return null
+        val name = child("name").value?.toString()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: snapshotKey
+        val model = child("model").value?.toString()
+            ?.takeIf { it.isNotBlank() }
+            ?: child("modelOrBarcode").value?.toString().orEmpty()
+        val quantity = parseInt(child("quantity").value)
+        val unitPrice = parseDouble(child("unitPrice").value)
         return Product(
-            id = name,
+            id = snapshotKey,
             name = name,
             modelOrBarcode = model,
             quantity = quantity,
-            unitPrice = Money.fromDouble(unitPriceCents)
+            unitPrice = Money.fromDouble(unitPrice)
         )
     }
 
-    private suspend fun Query.fetch(): DataSnapshot = suspendCancellableCoroutine { cont ->
-        get()
-            .addOnSuccessListener { cont.resume(it) }
-            .addOnFailureListener { cont.resumeWithException(it) }
+    private fun parseInt(raw: Any?): Int = when (raw) {
+        is Number -> raw.toInt()
+        is String -> raw.trim().toIntOrNull() ?: 0
+        else -> 0
+    }
+
+    private fun parseDouble(raw: Any?): Double = when (raw) {
+        is Number -> raw.toDouble()
+        is String -> raw.trim().toDoubleOrNull() ?: 0.0
+        else -> 0.0
     }
 
     companion object {
@@ -259,10 +291,3 @@ class ProductRepositoryImpl @Inject constructor(
         const val INDEX_PATH = "searchIndex"
     }
 }
-
-// Helper para Firebase Task<T> -> suspend
-private suspend fun <T> com.google.android.gms.tasks.Task<T>.await(): T =
-    suspendCancellableCoroutine { cont ->
-        addOnSuccessListener { cont.resume(it) }
-        addOnFailureListener { cont.resumeWithException(it) }
-    }
