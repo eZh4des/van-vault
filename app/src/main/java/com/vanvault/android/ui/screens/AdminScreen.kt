@@ -1,47 +1,71 @@
 package com.vanvault.android.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PeopleOutline
+import androidx.compose.material.icons.filled.PriorityHigh
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.vanvault.android.domain.model.AdminUser
 import com.vanvault.android.domain.model.PendingTask
-import com.vanvault.android.ui.components.SkeletonUserCard
-import com.vanvault.android.ui.components.SkeletonMetricCard
-import com.vanvault.android.ui.components.SkeletonUserCard
+import com.vanvault.android.ui.components.EmptyState
 import com.vanvault.android.ui.components.M3TopBarWithBack
-import com.vanvault.android.ui.util.A11y.merged
-import com.vanvault.android.ui.components.SkeletonUserCard
+import com.vanvault.android.ui.components.ResponsiveUsersTable
+import com.vanvault.android.ui.components.ScrollableColumn
 import com.vanvault.android.ui.components.SkeletonMetricCard
 import com.vanvault.android.ui.components.SkeletonUserCard
-import com.vanvault.android.ui.components.RedBanner
-import com.vanvault.android.ui.viewmodel.AdminViewModel
+import com.vanvault.android.ui.i18n.EnglishStrings
+import com.vanvault.android.ui.i18n.LocalAppStrings
+import com.vanvault.android.ui.theme.Dimens
+import com.vanvault.android.ui.theme.onWarningContainerColor
 import com.vanvault.android.ui.theme.successColor
 import com.vanvault.android.ui.theme.warningColor
+import com.vanvault.android.ui.theme.warningContainerColor
+import com.vanvault.android.ui.util.A11y.merged
+import com.vanvault.android.ui.viewmodel.AdminViewModel
 
 /**
- * AdminScreen — panel de administración.
+ * AdminScreen — panel resumen de administración.
  *
- * Diseño basado en `screen-admin.svg`:
- *  - TopBar con back
- *  - Resumen: total usuarios / activos
- *  - Lista de usuarios con avatar + role + status
- *  - Lista de tareas pendientes (alertas)
+ * Muestra:
+ *  - TopBar M3 con botón back
+ *  - Métricas de usuarios totales y usuarios activos
+ *  - Tareas pendientes con íconos semánticos de prioridad (Item 19)
+ *  - Tabla adaptativa de usuarios ([ResponsiveUsersTable]) con 3 roles diferenciados
+ *
+ * Cumple auditoría WCAG 2.2 AA & Material 3:
+ *  - Items 02, 04, 11, 12, 17, 18, 19.
  */
 @Composable
 fun AdminScreen(
@@ -49,89 +73,148 @@ fun AdminScreen(
     viewModel: AdminViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val scrollState = rememberScrollState()
+    val strings = LocalAppStrings.current
+    val isEnglish = strings == EnglishStrings
+    val isLargeFont = LocalDensity.current.fontScale >= 1.5f
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             M3TopBarWithBack(
-                title = "Administración",
+                title = strings.usersDashboardTitle,
                 onBackClick = onBackClick
             )
         }
     ) { innerPadding ->
         if (state.isLoading || state.snapshot == null) {
-            // T12: skeleton de usuarios + metricas (Item 11)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(Dimens.HorizontalPadding),
+                verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SkeletonMetricCard(modifier = Modifier.weight(1f))
-                    SkeletonMetricCard(modifier = Modifier.weight(1f))
+                if (isLargeFont) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
+                    ) {
+                        SkeletonMetricCard(modifier = Modifier.fillMaxWidth())
+                        SkeletonMetricCard(modifier = Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
+                    ) {
+                        SkeletonMetricCard(modifier = Modifier.weight(1f))
+                        SkeletonMetricCard(modifier = Modifier.weight(1f))
+                    }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(Dimens.CardGap))
                 repeat(4) { SkeletonUserCard() }
             }
         } else {
             val snapshot = state.snapshot!!
-            Column(
+            ScrollableColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
-                    .verticalScroll(scrollState)
-                    .padding(16.dp)
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(
+                    horizontal = Dimens.HorizontalPadding,
+                    vertical = Dimens.HorizontalPadding
+                ),
+                verticalArrangement = Arrangement.spacedBy(Dimens.SectionGap)
             ) {
-                // Resumen
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    StatCard(
-                        label = "Usuarios totales",
-                        value = "${snapshot.totalUsers}",
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatCard(
-                        label = "Activos",
-                        value = "${snapshot.activeUsers}",
-                        accent = MaterialTheme.successColor,
-                        modifier = Modifier.weight(1f)
-                    )
+                // Resumen de métricas (reflujo vertical >= 150% — Item 18)
+                if (isLargeFont) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
+                    ) {
+                        StatCard(
+                            label = strings.totalUsers,
+                            value = "${snapshot.totalUsers}",
+                            icon = Icons.Filled.People,
+                            accent = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        StatCard(
+                            label = strings.activeUsers,
+                            value = "${snapshot.activeUsers}",
+                            icon = Icons.Filled.CheckCircle,
+                            accent = MaterialTheme.successColor,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
+                    ) {
+                        StatCard(
+                            label = strings.totalUsers,
+                            value = "${snapshot.totalUsers}",
+                            icon = Icons.Filled.People,
+                            accent = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatCard(
+                            label = strings.activeUsers,
+                            value = "${snapshot.activeUsers}",
+                            icon = Icons.Filled.CheckCircle,
+                            accent = MaterialTheme.successColor,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
-
-                Spacer(Modifier.height(20.dp))
 
                 // Tareas pendientes
                 if (snapshot.pendingTasks.isNotEmpty()) {
-                    Text(
-                        text = "Tareas pendientes",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    snapshot.pendingTasks.forEach { task ->
-                        PendingTaskCard(task)
-                        Spacer(Modifier.height(8.dp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
+                    ) {
+                        Text(
+                            text = if (isEnglish) "Pending tasks" else "Tareas pendientes",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        snapshot.pendingTasks.forEach { task ->
+                            PendingTaskCard(task = task, isEnglish = isEnglish)
+                        }
                     }
-                    Spacer(Modifier.height(12.dp))
                 }
 
-                // Equipo (vista adaptativa al zoom)
-                Text(
-                    text = "Equipo",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.height(8.dp))
-                com.vanvault.android.ui.components.ResponsiveUsersTable(
-                    users = snapshot.users,
-                    modifier = Modifier.heightIn(max = 600.dp)
-                )
-                Spacer(Modifier.height(80.dp))
+                // Lista / tabla adaptativa de usuarios
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
+                ) {
+                    Text(
+                        text = strings.listUsers,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    if (snapshot.users.isEmpty()) {
+                        EmptyState(
+                            icon = Icons.Filled.PeopleOutline,
+                            title = if (isEnglish) "No users yet" else "Sin usuarios registrados",
+                            description = if (isEnglish) {
+                                "Users added to the platform will appear here."
+                            } else {
+                                "Los usuarios registrados en la plataforma aparecerán aquí."
+                            }
+                        )
+                    } else {
+                        ResponsiveUsersTable(
+                            users = snapshot.users,
+                            modifier = Modifier.heightIn(max = 600.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -141,25 +224,41 @@ fun AdminScreen(
 private fun StatCard(
     label: String,
     value: String,
+    icon: ImageVector,
     accent: Color = MaterialTheme.colorScheme.primary,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier.heightIn(min = 88.dp),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+            .heightIn(min = 88.dp)
+            .merged(description = "$label: $value", role = null),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(
+        border = BorderStroke(
             width = 1.dp,
             color = MaterialTheme.colorScheme.outlineVariant
         )
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(4.dp))
+        Column(
+            modifier = Modifier.padding(Dimens.CardPadding),
+            verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Text(
                 text = value,
                 style = MaterialTheme.typography.displaySmall,
@@ -170,143 +269,135 @@ private fun StatCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PendingTaskCard(task: PendingTask) {
-    val priorityColor = when (task.priority) {
-        PendingTask.Priority.HIGH -> MaterialTheme.colorScheme.primary
-        PendingTask.Priority.MEDIUM -> MaterialTheme.warningColor
-        PendingTask.Priority.LOW -> MaterialTheme.colorScheme.onSurfaceVariant
+private fun PendingTaskCard(
+    task: PendingTask,
+    isEnglish: Boolean
+) {
+    val (priorityIcon, priorityTint, badgeBg, badgeFg, priorityLabel) = when (task.priority) {
+        PendingTask.Priority.HIGH -> PriorityVisuals(
+            icon = Icons.Filled.ErrorOutline,
+            tint = MaterialTheme.colorScheme.error,
+            badgeBg = MaterialTheme.colorScheme.errorContainer,
+            badgeFg = MaterialTheme.colorScheme.onErrorContainer,
+            label = if (isEnglish) "High" else task.priority.label
+        )
+        PendingTask.Priority.MEDIUM -> PriorityVisuals(
+            icon = Icons.Filled.WarningAmber,
+            tint = MaterialTheme.warningColor,
+            badgeBg = MaterialTheme.warningContainerColor,
+            badgeFg = MaterialTheme.onWarningContainerColor,
+            label = if (isEnglish) "Medium" else task.priority.label
+        )
+        PendingTask.Priority.LOW -> PriorityVisuals(
+            icon = Icons.Filled.Info,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            badgeBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+            badgeFg = MaterialTheme.colorScheme.onSurfaceVariant,
+            label = if (isEnglish) "Low" else task.priority.label
+        )
     }
+
+    val badgeIcon = when (task.priority) {
+        PendingTask.Priority.HIGH -> Icons.Filled.PriorityHigh
+        PendingTask.Priority.MEDIUM -> Icons.Filled.WarningAmber
+        PendingTask.Priority.LOW -> Icons.Filled.Info
+    }
+
+    val accessibilityDescription = if (isEnglish) {
+        "${task.title}. ${task.description}. Priority $priorityLabel"
+    } else {
+        "${task.title}. ${task.description}. Prioridad $priorityLabel"
+    }
+
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .merged(description = accessibilityDescription, role = null),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(
+        border = BorderStroke(
             width = 1.dp,
             color = MaterialTheme.colorScheme.outlineVariant
         )
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(Dimens.CardPadding),
+            verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .background(priorityColor, CircleShape)
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = task.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = task.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = priorityColor.copy(alpha = 0.12f)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(Dimens.CardGap)
             ) {
-                Text(
-                    text = task.priority.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = priorityColor,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                Icon(
+                    imageVector = priorityIcon,
+                    contentDescription = null,
+                    tint = priorityTint,
+                    modifier = Modifier.size(Dimens.IconSize)
                 )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
+                ) {
+                    Text(
+                        text = task.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = task.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Badge de prioridad con ícono + texto en FlowRow para reflujo al 200% (Item 18 & 19)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = badgeBg,
+                    contentColor = badgeFg
+                ) {
+                    Row(
+                        modifier = Modifier.padding(
+                            horizontal = Dimens.ItemGap,
+                            vertical = Dimens.MicroGap
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
+                    ) {
+                        Icon(
+                            imageVector = badgeIcon,
+                            contentDescription = null,
+                            tint = badgeFg,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = priorityLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = badgeFg
+                        )
+                    }
+                }
             }
         }
     }
 }
 
-@Composable
-private fun UserCard(user: AdminUser) {
-    val isActive = user.isActive
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            // T09: anunciar el usuario completo como una unidad
-            .merged(
-                description = "${user.fullName}, ${user.email}, rol ${user.role.displayName}, ${user.lastSeenLabel}",
-                state = if (isActive) "Activo" else "Inactivo"
-            ),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant
-        )
-    ) {
-        // T11: FlowRow — al 200% de fuente el badge de rol baja de linea
-        // en vez de encogerse (WCAG 1.4.4 Resize Text)
-        FlowRow(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            maxItemsInEachRow = 3
-        ) {
-            // Avatar circular con iniciales
-            Surface(
-                shape = CircleShape,
-                color = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.outlineVariant,
-                modifier = Modifier.size(44.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = user.initials,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = user.displayName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = user.email,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(
-                                color = if (isActive) MaterialTheme.successColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                shape = CircleShape
-                            )
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = user.lastSeenLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface
-            ) {
-                Text(
-                    text = user.role.displayName,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-        }
-    }
-}
+private data class PriorityVisuals(
+    val icon: ImageVector,
+    val tint: Color,
+    val badgeBg: Color,
+    val badgeFg: Color,
+    val label: String
+)
