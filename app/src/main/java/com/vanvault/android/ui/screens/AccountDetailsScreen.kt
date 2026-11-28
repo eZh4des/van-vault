@@ -1,247 +1,338 @@
 package com.vanvault.android.ui.screens
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.google.firebase.database.DataSnapshot
-import com.google.firebase.database.DatabaseError
-import com.google.firebase.database.ValueEventListener
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vanvault.android.domain.model.UserProfile
+import com.vanvault.android.domain.model.UserRole
+import com.vanvault.android.ui.components.AvatarCircle
+import com.vanvault.android.ui.components.ScrollableColumn
+import com.vanvault.android.ui.components.SkeletonProfileHeader
+import com.vanvault.android.ui.i18n.LocalAppStrings
+import com.vanvault.android.ui.theme.Dimens
+import com.vanvault.android.ui.theme.successColor
+import com.vanvault.android.ui.util.A11y.merged
 import com.vanvault.android.ui.util.minTouchTarget
+import com.vanvault.android.ui.viewmodel.MyAccountViewModel
 
+/**
+ * Pantalla de detalle de cuenta con flujo unidireccional (UDF vía [MyAccountViewModel]),
+ * márgenes M3 (Dimens), textos localizados ([LocalAppStrings]), cero colores/.sp hardcodeados
+ * y objetivos táctiles >= 48dp.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountDetailsScreen(
     onBackClick: () -> Unit,
     onChangePasswordClick: () -> Unit = {},
-    onTwoFactorClick: () -> Unit = {}
+    onTwoFactorClick: () -> Unit = {},
+    viewModel: MyAccountViewModel = hiltViewModel()
 ) {
-    val user = com.vanvault.android.di.FirebaseModule.provideFirebaseAuth().currentUser
-    val userEmail = user?.email ?: ""
-    
-    // Estados para la base de datos
-    var name by remember { mutableStateOf(user?.displayName ?: "") }
-    var phone by remember { mutableStateOf("Cargando...") }
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val strings = LocalAppStrings.current
 
-    // Recuperar datos de la base de datos
-    LaunchedEffect(userEmail) {
-        user?.uid?.let { uid ->
-            val ref = com.vanvault.android.di.FirebaseModule.provideFirebaseDatabase().getReference("users").child(uid)
-            ref.addListenerForSingleValueEvent(object : ValueEventListener {
-                override fun onDataChange(snapshot: DataSnapshot) {
-                    val dbName = snapshot.child("name").getValue(String::class.java)
-                    val dbPhone = snapshot.child("phone").getValue(String::class.java)
-                    
-                    if (!dbName.isNullOrBlank()) {
-                        name = dbName
-                    }
-                    if (!dbPhone.isNullOrBlank()) {
-                        phone = dbPhone
-                    } else {
-                        phone = "No registrado"
-                    }
-                }
-
-                override fun onCancelled(error: DatabaseError) {
-                    phone = "Error al cargar"
-                }
-            })
-        } ?: run {
-            phone = "No registrado"
-        }
+    val profile = state.profile
+    val name = profile?.displayName.orEmpty()
+    val userEmail = profile?.email.orEmpty()
+    val phone = when {
+        state.isLoading -> strings.loading
+        else -> profile?.phone?.takeIf { it.isNotBlank() } ?: "—"
     }
-
-    val initials = name.split(" ")
-        .mapNotNull { it.firstOrNull()?.toString() }
-        .take(2)
-        .joinToString("")
-        .uppercase()
-        .takeIf { it.isNotBlank() } ?: "U" // 'U' de Usuario si está vacío
+    val role = profile?.role ?: UserRole.CLIENT
+    val twoFactorEnabled = profile?.twoFactorEnabled ?: false
+    val initials = profile?.initials ?: UserProfile.computeInitials(name, userEmail)
+    val displayTitle = name.ifBlank { userEmail.substringBefore("@").ifBlank { "—" } }
+    val occupationLabel = when (role) {
+        UserRole.ADMIN -> strings.roleAdmin
+        UserRole.TECHNICIAN -> strings.roleTechnician
+        UserRole.CLIENT -> strings.roleClient
+    }
+    val twoFactorStatus = if (twoFactorEnabled) strings.twoFactorEnabled else strings.twoFactorDisabled
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            Column {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = "Mi cuenta",
-                            fontWeight = FontWeight.SemiBold,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onBackClick) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Regresar",
-                                tint = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
+            TopAppBar(
+                title = {
+                    Text(
+                        text = strings.myAccount,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.headlineSmall
                     )
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBackClick,
+                        modifier = Modifier.size(Dimens.MinTouchTarget)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = strings.back,
+                            modifier = Modifier.size(Dimens.IconSize)
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onBackground
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 1.dp)
-            }
+            )
         }
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-        ) {
-            // Profile Header
-            Column(
+        if (state.isLoading && profile == null) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(horizontal = Dimens.HorizontalPadding),
+                contentAlignment = Alignment.TopCenter
             ) {
-                Box(
+                SkeletonProfileHeader()
+            }
+        } else {
+            ScrollableColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(
+                    horizontal = Dimens.HorizontalPadding,
+                    vertical = Dimens.FieldGap
+                ),
+                verticalArrangement = Arrangement.spacedBy(Dimens.SectionGap)
+            ) {
+                // Encabezado de perfil
+                Column(
                     modifier = Modifier
-                        .size(80.dp)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f), CircleShape),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .padding(vertical = Dimens.ItemGap),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
                 ) {
+                    AvatarCircle(
+                        initials = initials,
+                        contentDescription = "${strings.myAccount}: $displayTitle",
+                        size = Dimens.AvatarLarge,
+                        backgroundColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
                     Text(
-                        text = initials,
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        text = displayTitle,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = userEmail,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
                 }
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = name,
-                    fontWeight = FontWeight.SemiBold,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = userEmail,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+
+                // Card Información personal
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
+                ) {
+                    Text(
+                        text = strings.personalInfo,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = Dimens.MicroGap)
+                    )
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            AccountDetailRow(
+                                icon = Icons.Outlined.Person,
+                                label = strings.fullNameLabel,
+                                value = name.ifBlank { "—" }
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            AccountDetailRow(
+                                icon = Icons.Outlined.Badge,
+                                label = strings.occupationLabel,
+                                value = occupationLabel
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            AccountDetailRow(
+                                icon = Icons.Outlined.Email,
+                                label = strings.emailLabel,
+                                value = userEmail.ifBlank { "—" }
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            AccountDetailRow(
+                                icon = Icons.Outlined.Phone,
+                                label = strings.phoneLabel,
+                                value = phone
+                            )
+                        }
+                    }
+                }
+
+                // Card Seguridad
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
+                ) {
+                    Text(
+                        text = strings.security,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = Dimens.MicroGap)
+                    )
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            AccountDetailRow(
+                                icon = Icons.Outlined.Lock,
+                                label = strings.changePassword,
+                                value = null,
+                                onClick = onChangePasswordClick
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            AccountDetailRow(
+                                icon = if (twoFactorEnabled) {
+                                    Icons.Filled.VerifiedUser
+                                } else {
+                                    Icons.Outlined.Shield
+                                },
+                                iconTint = if (twoFactorEnabled) {
+                                    MaterialTheme.successColor
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                label = strings.twoFactorAuth,
+                                value = twoFactorStatus,
+                                valueColor = if (twoFactorEnabled) {
+                                    MaterialTheme.successColor
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                onClick = onTwoFactorClick
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(Dimens.FieldGap))
             }
-
-            // Información Personal Section
-            SectionHeader(title = "INFORMACIÓN PERSONAL")
-            AccountListItem(label = "Nombre completo", value = name, showDivider = true)
-            AccountListItem(label = "Correo electrónico", value = userEmail, showDivider = true)
-            AccountListItem(label = "Teléfono", value = phone, showDivider = false)
-
-            // Seguridad Section
-            SectionHeader(title = "SEGURIDAD")
-            AccountListItem(
-                label = "Cambiar contraseña",
-                value = null,
-                showDivider = true,
-                onClick = onChangePasswordClick
-            )
-            AccountListItem(
-                label = "Autenticación de dos factores",
-                value = "Desactivado",
-                showDivider = false,
-                onClick = onTwoFactorClick
-            )
-            
-            Spacer(modifier = Modifier.height(32.dp))
         }
     }
 }
 
 @Composable
-fun SectionHeader(title: String) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
-/**
- * Fila de informacion de la cuenta.
- *
- * @param onClick accion opcional. Si es null la fila es puramente
- *   informativa (no clickeable) — evita el "boton muerto" que teniamos
- *   antes con `.clickable { /* TODO */ }`.
- */
-@Composable
-fun AccountListItem(
+private fun AccountDetailRow(
+    icon: ImageVector,
     label: String,
     value: String?,
-    showDivider: Boolean,
+    iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    valueColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     onClick: (() -> Unit)? = null
 ) {
-    Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-                // T10: area tactil minima 48dp cuando es interactiva
-                .then(if (onClick != null) Modifier.minTouchTarget() else Modifier)
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
+    val description = if (value != null) "$label: $value" else label
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .minTouchTarget()
+            .padding(Dimens.CardPadding)
+            .merged(
+                description = description,
+                role = if (onClick != null) Role.Button else null
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Dimens.FieldGap)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(Dimens.IconSize)
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.weight(0.4f) // Le damos el 40% del espacio a la columna 1 (Label)
+                color = MaterialTheme.colorScheme.onSurface
             )
-            
-            Spacer(modifier = Modifier.width(16.dp)) // Margen de separación obligatorio
-            
             if (value != null) {
                 Text(
                     text = value,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.weight(0.6f) // Le damos el 60% del espacio a la columna 2 (Valor) para que pueda crecer a la izquierda
+                    color = valueColor
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-            } else {
-                Spacer(modifier = Modifier.weight(0.6f))
             }
-            
+        }
+        if (onClick != null) {
             Icon(
                 imageVector = Icons.Outlined.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        if (showDivider) {
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outline,
-                thickness = 1.dp
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(Dimens.IconSize)
             )
         }
     }
