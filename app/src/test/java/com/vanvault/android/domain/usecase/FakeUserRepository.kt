@@ -8,18 +8,6 @@ import kotlinx.coroutines.flow.flowOf
 
 /**
  * Fake (test double) de [UserRepository] para tests unitarios.
- *
- * **Por que un Fake y no mockk/mockito?**
- *  - No agrega dependencias (mockk = +2MB, mockito +kotlinx coroutines hack)
- *  - Es trivial de leer (no DSL magico)
- *  - Pragmatic Tip: "A little copying is better than a little dependency"
- *
- * **Variables para assertions**:
- *  - [lastRegisteredEmail] / [lastRegisteredRole] capturan los inputs del
- *    test; los assertions pueden verificar que el UseCase llamo al repo
- *    con los valores correctos.
- *  - [registerResult] controla la respuesta del fake (success/error) para
- *    tests de error-handling.
  */
 class FakeUserRepository : UserRepository {
     // Estado capturado para assertions
@@ -28,6 +16,14 @@ class FakeUserRepository : UserRepository {
     var lastRegisteredRole: UserRole? = null
     var lastRegisteredPhone: String? = null
     var lastLoginEmail: String? = null
+    var lastTwoFactorEnabled: Boolean? = null
+    var lastTwoFactorSecret: String? = null
+    var lastCreatedAdminUserEmail: String? = null
+    var lastCreatedAdminUserRole: UserRole? = null
+    var lastUpdatedAdminUid: String? = null
+    var lastDeletedAdminUid: String? = null
+    var lastRequestedTransferTargetUid: String? = null
+    var lastConfirmedTransferId: String? = null
 
     // Control de respuesta
     var registerResult: Result<UserProfile> = Result.success(
@@ -36,8 +32,11 @@ class FakeUserRepository : UserRepository {
     var loginResult: Result<UserProfile> = Result.success(
         UserProfile(uid = "fake-uid", displayName = "Fake", email = "fake@x.com")
     )
+    var allUsers: List<UserProfile> = emptyList()
+    var superAdminUid: String? = null
+    var pendingTransfer: Map<String, Any>? = null
+    var adminActionResult: Result<Unit> = Result.success(Unit)
 
-    // Implementacion de la interfaz
     override fun observeCurrentProfile(): Flow<UserProfile?> = flowOf(null)
 
     override suspend fun getCurrentProfile(): UserProfile? = null
@@ -65,4 +64,55 @@ class FakeUserRepository : UserRepository {
         Result.success(Unit)
 
     override suspend fun signOut(): Result<Unit> = Result.success(Unit)
+
+    override fun observeAllUsers(): Flow<List<UserProfile>> = flowOf(allUsers)
+
+    override fun observeSuperAdminUid(): Flow<String?> = flowOf(superAdminUid)
+
+    override suspend fun saveTwoFactor(enabled: Boolean, secret: String?): Result<Unit> {
+        lastTwoFactorEnabled = enabled
+        lastTwoFactorSecret = secret
+        return adminActionResult
+    }
+
+    override suspend fun createUserAsAdmin(
+        name: String,
+        email: String,
+        phone: String?,
+        role: UserRole
+    ): Result<Unit> {
+        lastCreatedAdminUserEmail = email
+        lastCreatedAdminUserRole = role
+        return adminActionResult
+    }
+
+    override suspend fun updateUserAsAdmin(
+        uid: String,
+        name: String,
+        phone: String?,
+        role: UserRole
+    ): Result<Unit> {
+        lastUpdatedAdminUid = uid
+        return adminActionResult
+    }
+
+    override suspend fun deleteUserAsAdmin(uid: String): Result<Unit> {
+        lastDeletedAdminUid = uid
+        return adminActionResult
+    }
+
+    override suspend fun requestSuperAdminTransfer(targetAdminUid: String): Result<Unit> {
+        lastRequestedTransferTargetUid = targetAdminUid
+        return adminActionResult
+    }
+
+    override suspend fun confirmSuperAdminTransfer(
+        transferId: String,
+        currentPassword: String
+    ): Result<Unit> {
+        lastConfirmedTransferId = transferId
+        return adminActionResult
+    }
+
+    override fun observePendingTransfer(): Flow<Map<String, Any>?> = flowOf(pendingTransfer)
 }

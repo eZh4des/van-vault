@@ -57,6 +57,8 @@ dependencies {
     implementation("com.google.code.gson:gson:2.10.1")
     implementation(libs.firebase.auth)
     implementation(libs.firebase.database)
+    implementation(libs.kotlinx.coroutines.play.services)
+    implementation(libs.play.services.location)
     implementation(libs.mlkit.barcode.scanning)
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
