@@ -1,0 +1,105 @@
+{
+  "rules": {
+    "superAdmin": {
+      ".read": "auth != null && root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true",
+      "uid": {
+        ".write": "auth != null && root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && root.child('superAdminTransfer').child('status').val() === 'pending' && root.child('superAdminTransfer').child('fromConfirmed').val() === true && root.child('superAdminTransfer').child('toConfirmed').val() === true && (auth.uid === root.child('superAdminTransfer').child('fromUid').val() || auth.uid === root.child('superAdminTransfer').child('toUid').val()) && newData.val() === root.child('superAdminTransfer').child('toUid').val()",
+        ".validate": "newData.isString() && newData.val().length > 0 && (root.child('users').child(newData.val()).child('role').val() === 'admin' || root.child('users').child(newData.val()).child('role').val() === 'ADMIN') && root.child('users').child(newData.val()).child('isActive').val() !== false && root.child('users').child(newData.val()).child('deleted').val() !== true"
+      }
+    },
+    "superAdminTransfer": {
+      ".read": "auth != null && root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (auth.uid === root.child('superAdmin').child('uid').val() || data.child('fromUid').val() === auth.uid || data.child('toUid').val() === auth.uid)",
+      ".write": "auth != null && auth.uid === root.child('superAdmin').child('uid').val() && root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && newData.child('status').val() === 'pending' && newData.child('fromUid').val() === auth.uid && newData.child('toUid').val() !== auth.uid && newData.child('fromConfirmed').val() === false && newData.child('toConfirmed').val() === false && (root.child('users').child(newData.child('toUid').val()).child('role').val() === 'admin' || root.child('users').child(newData.child('toUid').val()).child('role').val() === 'ADMIN') && root.child('users').child(newData.child('toUid').val()).child('createdBy').val() === auth.uid && root.child('users').child(newData.child('toUid').val()).child('isActive').val() !== false && root.child('users').child(newData.child('toUid').val()).child('deleted').val() !== true",
+      "fromConfirmed": {
+        ".write": "auth != null && auth.uid === data.parent().child('fromUid').val() && data.parent().child('status').val() === 'pending' && newData.val() === true",
+        ".validate": "newData.isBoolean()"
+      },
+      "toConfirmed": {
+        ".write": "auth != null && auth.uid === data.parent().child('toUid').val() && data.parent().child('status').val() === 'pending' && newData.val() === true",
+        ".validate": "newData.isBoolean()"
+      },
+      "status": {
+        ".write": "auth != null && data.parent().child('status').val() === 'pending' && ((data.parent().child('fromConfirmed').val() === true && data.parent().child('toConfirmed').val() === true && (auth.uid === data.parent().child('fromUid').val() || auth.uid === data.parent().child('toUid').val()) && newData.val() === 'completed') || (auth.uid === data.parent().child('fromUid').val() && newData.val() === 'cancelled'))",
+        ".validate": "newData.isString() && (newData.val() === 'pending' || newData.val() === 'completed' || newData.val() === 'cancelled')"
+      },
+      "completedAt": {
+        ".write": "auth != null && data.parent().child('status').val() === 'pending' && data.parent().child('fromConfirmed').val() === true && data.parent().child('toConfirmed').val() === true && (auth.uid === data.parent().child('fromUid').val() || auth.uid === data.parent().child('toUid').val())",
+        ".validate": "newData.isNumber()"
+      }
+    },
+    "users": {
+      ".read": "auth != null && root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'ADMIN')",
+      "$uid": {
+        ".read": "auth != null && (auth.uid === $uid || (root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'ADMIN')))",
+        "name": {
+          ".write": "auth != null && (auth.uid === $uid || (root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'ADMIN') && ($uid !== root.child('superAdmin').child('uid').val() || auth.uid === root.child('superAdmin').child('uid').val())))",
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 120"
+        },
+        "phone": {
+          ".write": "auth != null && (auth.uid === $uid || (root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'ADMIN') && ($uid !== root.child('superAdmin').child('uid').val() || auth.uid === root.child('superAdmin').child('uid').val())))",
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        },
+        "twoFactorEnabled": {
+          ".write": "auth != null && (auth.uid === $uid || (root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'ADMIN') && ($uid !== root.child('superAdmin').child('uid').val() || auth.uid === root.child('superAdmin').child('uid').val())))",
+          ".validate": "newData.isBoolean()"
+        },
+        "twoFactorSecret": {
+          ".write": "auth != null && (auth.uid === $uid || (root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'ADMIN') && ($uid !== root.child('superAdmin').child('uid').val() || auth.uid === root.child('superAdmin').child('uid').val())))",
+          ".validate": "newData.isString() && newData.val().length <= 128"
+        },
+        "location": {
+          ".read": "auth != null && root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true",
+          ".write": "auth != null && auth.uid === $uid && root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true",
+          ".validate": "newData.hasChildren(['lat', 'lng', 'updatedAt']) && newData.child('lat').isNumber() && newData.child('lng').isNumber() && newData.child('updatedAt').isNumber()"
+        },
+        "role": {
+          ".write": "auth != null && newData.exists() && ((root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'ADMIN') && ($uid !== root.child('superAdmin').child('uid').val() || (auth.uid === root.child('superAdmin').child('uid').val() && (newData.val() === 'admin' || newData.val() === 'ADMIN')))) || (!data.exists() && auth.uid === $uid && (newData.val() === 'client' || (auth.token.email === 'alex.daniel50904@gmail.com' && newData.val() === 'admin'))))",
+          ".validate": "newData.isString() && (newData.val() === 'client' || newData.val() === 'technician' || newData.val() === 'admin' || newData.val() === 'CLIENT' || newData.val() === 'TECHNICIAN' || newData.val() === 'ADMIN')"
+        },
+        "email": {
+          ".write": "auth != null && ((!data.exists() && auth.uid === $uid) || (root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'ADMIN') && ($uid !== root.child('superAdmin').child('uid').val() || auth.uid === root.child('superAdmin').child('uid').val())))",
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 254"
+        },
+        "createdAt": {
+          ".write": "auth != null && ((!data.exists() && auth.uid === $uid) || (root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'ADMIN') && ($uid !== root.child('superAdmin').child('uid').val() || auth.uid === root.child('superAdmin').child('uid').val())))",
+          ".validate": "newData.isNumber()"
+        },
+        "createdBy": {
+          ".write": "auth != null && ((!data.exists() && auth.uid === $uid) || (root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'ADMIN') && ($uid !== root.child('superAdmin').child('uid').val() || auth.uid === root.child('superAdmin').child('uid').val())))",
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 128"
+        },
+        "isActive": {
+          ".write": "auth != null && ((!data.exists() && auth.uid === $uid && newData.val() === true) || (root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'ADMIN') && $uid !== root.child('superAdmin').child('uid').val() && ($uid !== auth.uid || newData.val() === true)))",
+          ".validate": "newData.isBoolean()"
+        },
+        "deleted": {
+          ".write": "auth != null && ((!data.exists() && auth.uid === $uid && newData.val() === false) || (root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'ADMIN') && $uid !== root.child('superAdmin').child('uid').val() && ($uid !== auth.uid || newData.val() === false)))",
+          ".validate": "newData.isBoolean()"
+        },
+        "deletedAt": {
+          ".write": "auth != null && root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'ADMIN') && $uid !== root.child('superAdmin').child('uid').val() && $uid !== auth.uid",
+          ".validate": "newData.isNumber()"
+        },
+        "deletedBy": {
+          ".write": "auth != null && root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'ADMIN') && $uid !== root.child('superAdmin').child('uid').val() && $uid !== auth.uid && newData.val() === auth.uid",
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 128"
+        }
+      }
+    },
+    "inventory": {
+      ".read": "auth != null && root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true",
+      ".write": "auth != null && root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'ADMIN' || root.child('users').child(auth.uid).child('role').val() === 'technician' || root.child('users').child(auth.uid).child('role').val() === 'TECHNICIAN')"
+    },
+    "searchIndex": {
+      ".read": "auth != null && root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true",
+      ".write": "auth != null && root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'ADMIN' || root.child('users').child(auth.uid).child('role').val() === 'technician' || root.child('users').child(auth.uid).child('role').val() === 'TECHNICIAN')"
+    },
+    "services": {
+      ".read": "auth != null && root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true",
+      "$serviceId": {
+        ".read": "auth != null && root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true",
+        ".write": "auth != null && root.child('users').child(auth.uid).child('isActive').val() !== false && root.child('users').child(auth.uid).child('deleted').val() !== true && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'ADMIN' || root.child('users').child(auth.uid).child('role').val() === 'technician' || root.child('users').child(auth.uid).child('role').val() === 'TECHNICIAN' || data.child('clientId').val() === auth.uid || !data.exists())"
+      }
+    }
+  }
+}

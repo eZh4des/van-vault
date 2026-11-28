@@ -1,230 +1,203 @@
 package com.vanvault.android.ui.screens
 
-import android.widget.Toast
-import androidx.compose.ui.platform.LocalContext
-import com.google.firebase.auth.FirebaseAuth
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vanvault.android.ui.components.LoadingButton
+import com.vanvault.android.ui.components.M3TextField
+import com.vanvault.android.ui.components.ScrollableColumn
 import com.vanvault.android.ui.components.VanVaultDialog
-import com.vanvault.android.R
+import com.vanvault.android.ui.components.VanVaultLogo
+import com.vanvault.android.ui.i18n.EnglishStrings
+import com.vanvault.android.ui.i18n.LocalAppStrings
+import com.vanvault.android.ui.theme.Dimens
+import com.vanvault.android.ui.theme.VanVaultTheme
+import com.vanvault.android.ui.viewmodel.LoginEffect
+import com.vanvault.android.ui.viewmodel.LoginViewModel
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LoginScreen(
     onRegisterClick: () -> Unit = {},
     onForgotPasswordClick: () -> Unit = {},
-    onLoginSuccess: () -> Unit = {}
+    onLoginSuccess: () -> Unit = {},
+    viewModel: LoginViewModel = hiltViewModel()
 ) {
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
-    var isLoading by remember { mutableStateOf(false) }
-    
-    var showErrorDialog by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf("") }
-    
-    val context = LocalContext.current
-    val auth = FirebaseAuth.getInstance()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val strings = LocalAppStrings.current
+    val isEnglish = strings === EnglishStrings
+    val focusManager = LocalFocusManager.current
+    val passwordFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(viewModel) {
+        viewModel.effects.collect { effect ->
+            when (effect) {
+                is LoginEffect.Success -> onLoginSuccess()
+            }
+        }
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.surface
     ) {
-        Column(
+        ScrollableColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp),
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(horizontal = Dimens.ScreenPadding),
+            verticalArrangement = Arrangement.Top,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(80.dp))
+            Spacer(modifier = Modifier.height(40.dp))
 
-            // Logo
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(16.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_cube),
-                    contentDescription = "VanVault Logo",
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(32.dp)
-                )
-            }
+            VanVaultLogo(
+                size = Dimens.LogoSize,
+                contentDescription = "VanVault — ${strings.loginTitle}"
+            )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(Dimens.FieldGap))
 
             Text(
                 text = "VanVault",
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
             )
-
-            Spacer(modifier = Modifier.height(48.dp))
-
-            // Email Field
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "Correo electrónico",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Medium
-                    )
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = email,
-                    onValueChange = { email = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("correo@ejemplo.com", color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        cursorColor = MaterialTheme.colorScheme.primary
-                    ),
-                    singleLine = true
-                )
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Password Field
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "Contraseña",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Medium
-                    )
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("••••••••", color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        val image = if (passwordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                            Icon(imageVector = image, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        cursorColor = MaterialTheme.colorScheme.primary
-                    ),
-                    singleLine = true
-                )
-            }
-
-            // Forgot Password
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                TextButton(onClick = onForgotPasswordClick) {
-                    Text(
-                        text = "¿Olvidaste tu contraseña?",
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
 
             Spacer(modifier = Modifier.height(32.dp))
 
-            // Login Button
-            Button(
-                onClick = {
-                    if (email.isNotEmpty() && password.isNotEmpty()) {
-                        isLoading = true
-                        auth.signInWithEmailAndPassword(email, password)
-                            .addOnCompleteListener { task ->
-                                isLoading = false
-                                if (task.isSuccessful) {
-                                    val user = auth.currentUser
-                                    if (user?.isEmailVerified == true) {
-                                        onLoginSuccess()
-                                    } else {
-                                        Toast.makeText(context, "Verifica tu correo electrónico primero", Toast.LENGTH_LONG).show()
-                                        auth.signOut()
-                                    }
-                                } else {
-                                    errorMessage = "Error al iniciar sesión.\n\nVerifica que el correo y la contraseña sean correctos, o que la cuenta se encuentre registrada."
-                                    showErrorDialog = true
-                                }
-                            }
-                    } else {
-                        errorMessage = "Por favor, llena todos los campos para poder iniciar sesión."
-                        showErrorDialog = true
+            M3TextField(
+                value = state.email,
+                onValueChange = viewModel::onEmailChange,
+                label = strings.emailLabel,
+                keyboardType = KeyboardType.Email,
+                imeAction = ImeAction.Next,
+                keyboardActions = KeyboardActions(
+                    onNext = { passwordFocusRequester.requestFocus() }
+                ),
+                isError = state.emailError != null,
+                errorMessage = state.emailError,
+                supportingText = if (isEnglish) {
+                    "e.g. user@vanvault.co"
+                } else {
+                    "Ej: usuario@vanvault.co"
+                }
+            )
+
+            Spacer(modifier = Modifier.height(Dimens.FieldGap))
+
+            M3TextField(
+                value = state.password,
+                onValueChange = viewModel::onPasswordChange,
+                label = strings.passwordLabel,
+                modifier = Modifier.focusRequester(passwordFocusRequester),
+                keyboardType = KeyboardType.Password,
+                imeAction = ImeAction.Done,
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        focusManager.clearFocus()
+                        viewModel.onLogin()
                     }
-                },
+                ),
+                isPassword = true,
+                passwordVisible = state.passwordVisible,
+                onTogglePasswordVisibility = viewModel::onTogglePasswordVisibility,
+                isError = state.passwordError != null,
+                errorMessage = state.passwordError
+            )
+
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp),
-                shape = RoundedCornerShape(25.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary
-                ),
-                enabled = !isLoading
+                    .padding(top = Dimens.ItemGap),
+                contentAlignment = Alignment.CenterEnd
             ) {
-                if (isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = MaterialTheme.colorScheme.surface)
-                } else {
+                TextButton(
+                    onClick = onForgotPasswordClick,
+                    modifier = Modifier.heightIn(min = Dimens.MinTouchTarget)
+                ) {
                     Text(
-                        text = "Iniciar sesión",
-                        color = MaterialTheme.colorScheme.surface,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
+                        text = strings.forgotPasswordLink,
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelLarge
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.height(Dimens.SectionGap))
 
-            // Register Link
-            Row(
-                modifier = Modifier.padding(bottom = 24.dp),
-                verticalAlignment = Alignment.CenterVertically
+            LoadingButton(
+                text = strings.loginButton,
+                onClick = {
+                    focusManager.clearFocus()
+                    viewModel.onLogin()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                isLoading = state.isSubmitting,
+                loadingText = strings.loggingIn,
+                shape = MaterialTheme.shapes.medium
+            )
+
+            Spacer(modifier = Modifier.height(Dimens.SectionGap))
+
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = Dimens.SectionGap),
+                horizontalArrangement = Arrangement.spacedBy(
+                    Dimens.MicroGap,
+                    Alignment.CenterHorizontally
+                ),
+                verticalArrangement = Arrangement.Center
             ) {
                 Text(
-                    text = "¿No tienes una cuenta?",
-                    style = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    text = strings.noAccount,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.CenterVertically)
                 )
-                TextButton(onClick = onRegisterClick) {
+                TextButton(
+                    onClick = onRegisterClick,
+                    modifier = Modifier.heightIn(min = Dimens.MinTouchTarget)
+                ) {
                     Text(
-                        text = "Regístrate",
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold
-                        )
+                        text = strings.registerLink,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
@@ -232,17 +205,17 @@ fun LoginScreen(
     }
 
     VanVaultDialog(
-        showDialog = showErrorDialog,
-        title = "Error de inicio de sesión",
-        message = errorMessage,
-        onDismiss = { showErrorDialog = false }
+        showDialog = state.errorMessage != null,
+        title = if (isEnglish) "Sign-in error" else "Error de inicio de sesión",
+        message = state.errorMessage.orEmpty(),
+        onDismiss = { viewModel.onErrorShown() }
     )
 }
 
 @Preview(showBackground = true)
 @Composable
 fun LoginScreenPreview() {
-    MaterialTheme {
+    VanVaultTheme {
         LoginScreen()
     }
 }

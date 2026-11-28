@@ -1,285 +1,543 @@
-
 package com.vanvault.android.ui.screens
 
-import android.widget.Toast
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
-import com.vanvault.android.data.models.Product
-import com.google.firebase.database.FirebaseDatabase
-import com.vanvault.android.data.repository.ProductRepository
-import com.vanvault.android.data.repository.ProductSearch
+import com.vanvault.android.domain.model.Product
+import com.vanvault.android.domain.model.StockStatus
+import com.vanvault.android.ui.components.ConfirmActionDialog
+import com.vanvault.android.ui.components.LoadingButton
+import com.vanvault.android.ui.components.M3TextField
+import com.vanvault.android.ui.components.M3TopBarWithBack
+import com.vanvault.android.ui.components.ScrollableColumn
 import com.vanvault.android.ui.components.VanVaultDialog
-import kotlinx.coroutines.launch
+import com.vanvault.android.ui.i18n.AppStrings
+import com.vanvault.android.ui.i18n.EnglishStrings
+import com.vanvault.android.ui.i18n.LocalAppStrings
+import com.vanvault.android.ui.theme.Dimens
+import com.vanvault.android.ui.theme.successColor
+import com.vanvault.android.ui.theme.warningColor
+import com.vanvault.android.ui.util.A11y.merged
+import com.vanvault.android.ui.util.minTouchTarget
+import com.vanvault.android.ui.viewmodel.EditProductViewModel
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Pantalla "Editar Producto" (UDF + M3 + WCAG 2.2 AA).
+ *
+ * - Cuerpo único scrollable con [ScrollableColumn] sin listas anidadas (Ítem 18).
+ * - Navegación de foco con [FocusRequester] + [KeyboardActions] (`Search`, `Next -> Done`) (Ítems 06, 20).
+ * - Botón destructivo de eliminación con confirmación obligatoria [ConfirmActionDialog] (Decisión A3 / Ítem 13).
+ * - Manejo exhaustivo de efectos ([EditProductViewModel.EditProductEffect.Deleted] con Snackbar).
+ */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun EditProductScreen(
     navController: NavController,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    productId: String? = null,
+    viewModel: EditProductViewModel = hiltViewModel()
 ) {
-    val context = LocalContext.current
-    
-    // Search states
-    var searchQuery by remember { mutableStateOf("") }
-    var isSearching by remember { mutableStateOf(false) }
-    var searchResults by remember { mutableStateOf<List<Product>>(emptyList()) }
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val strings = LocalAppStrings.current
+    val currentStrings by rememberUpdatedState(strings)
+    val isEnglish = strings == EnglishStrings
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    val searchFocus = remember { FocusRequester() }
+    val nameFocus = remember { FocusRequester() }
+    val modelFocus = remember { FocusRequester() }
+    val quantityFocus = remember { FocusRequester() }
+    val priceFocus = remember { FocusRequester() }
+
+    val snackbarHostState = remember { SnackbarHostState() }
     var showNotFoundDialog by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val repository = remember { ProductRepository() }
-    
-    // Edited product states
-    var currentProductId by remember { mutableStateOf<String?>(null) }
-    var name by remember { mutableStateOf("") }
-    var modelOrBarcode by remember { mutableStateOf("") }
-    var quantity by remember { mutableStateOf("") }
-    var unitPrice by remember { mutableStateOf("") }
-    
-    var isSaving by remember { mutableStateOf(false) }
+    var showErrorDialog by remember { mutableStateOf(false) }
+    var showDiscardDialog by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf("") }
 
-
-
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text("Editar Producto", fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBackClick) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Regresar")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
-            )
+    val handleBack: () -> Unit = {
+        if (state.hasUnsavedChanges && !state.isSaving && !state.isDeleting) {
+            showDiscardDialog = true
+        } else {
+            onBackClick()
         }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Search bar
-            Text("Busca por nombre de producto o coincidencia:", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Ej. panel solar 100w") },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                trailingIcon = {
-                    IconButton(onClick = {
-                        if (searchQuery.isNotBlank()) {
-                            scope.launch {
-                                isSearching = true
-                                val result = repository.search(searchQuery.trim())
-                                isSearching = false
-                                when (result) {
-                                    is ProductSearch.Results -> {
-                                        searchResults = result.products
-                                        if (result.products.size == 1) {
-                                            val product = result.products.first()
-                                            currentProductId = product.id
-                                            name = product.name
-                                            modelOrBarcode = product.modelOrBarcode
-                                            quantity = product.quantity.toString()
-                                            unitPrice = product.unitPrice.toLong().toString()
-                                            searchResults = emptyList()
-                                        } else {
-                                            currentProductId = null
-                                        }
-                                    }
-                                    is ProductSearch.Empty -> {
-                                        searchResults = emptyList()
-                                        showNotFoundDialog = true
-                                    }
-                                    is ProductSearch.Error -> {
-                                        searchResults = emptyList()
-                                        Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        }
-                    }) {
-                        Icon(Icons.Default.Search, contentDescription = "Buscar", tint = MaterialTheme.colorScheme.primary)
-                    }
-                },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                    unfocusedTextColor = MaterialTheme.colorScheme.onBackground
-                )
-            )
+    }
 
-            if (isSearching) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.primary)
-            }
+    BackHandler(enabled = state.hasUnsavedChanges && !state.isSaving && !state.isDeleting) {
+        showDiscardDialog = true
+    }
 
-            if (searchResults.isNotEmpty()) {
-                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp)) {
-                    items(searchResults) { product ->
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                                .clickable {
-                                    currentProductId = product.id
-                                    name = product.name
-                                    modelOrBarcode = product.modelOrBarcode
-                                    quantity = product.quantity.toString()
-                                    unitPrice = product.unitPrice.toLong().toString()
-                                    searchResults = emptyList()
-                                },
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Text(product.name, fontWeight = FontWeight.SemiBold)
-                                Text("SKU: ${product.modelOrBarcode}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
+    LaunchedEffect(productId) {
+        if (!productId.isNullOrBlank()) {
+            viewModel.loadProductById(productId)
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.effects.collect { effect ->
+            when (effect) {
+                EditProductViewModel.EditProductEffect.Saved -> onBackClick()
+                is EditProductViewModel.EditProductEffect.Deleted -> {
+                    val result = snackbarHostState.showSnackbar(
+                        message = "${currentStrings.productDeleted}: ${effect.productName}",
+                        actionLabel = currentStrings.undo,
+                        withDismissAction = true,
+                        duration = SnackbarDuration.Short
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        viewModel.onRestoreProduct(effect.product)
                     }
                 }
-            }
-
-            VanVaultDialog(
-                showDialog = showNotFoundDialog,
-                title = "Producto no encontrado",
-                message = "El producto no se encuentra agregado, por favor diríjase a la vista agregar producto y lo agrega.",
-                onDismiss = { showNotFoundDialog = false }
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Edit form (only visible if a product is selected)
-            if (currentProductId != null) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Nombre del producto") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        focusedLabelColor = MaterialTheme.colorScheme.primary,
-                        focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onBackground
-                    )
-                )
-
-                OutlinedTextField(
-                    value = modelOrBarcode,
-                    onValueChange = { modelOrBarcode = it },
-                    label = { Text("Modelo / EAN-13") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        focusedLabelColor = MaterialTheme.colorScheme.primary,
-                        focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onBackground
-                    )
-                )
-
-                OutlinedTextField(
-                    value = quantity,
-                    onValueChange = { quantity = it },
-                    label = { Text("Cantidad en inventario") },
-                    modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        focusedLabelColor = MaterialTheme.colorScheme.primary,
-                        focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onBackground
-                    )
-                )
-
-                OutlinedTextField(
-                    value = unitPrice,
-                    onValueChange = { unitPrice = it },
-                    label = { Text("Precio unitario (COP, sin puntos ni comas)") },
-                    modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        focusedLabelColor = MaterialTheme.colorScheme.primary,
-                        focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onBackground
-                    )
-                )
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                Button(
-                    onClick = {
-                        if (name.isBlank() || modelOrBarcode.isBlank() || quantity.isBlank() || unitPrice.isBlank()) {
-                            Toast.makeText(context, "Por favor llena todos los campos", Toast.LENGTH_SHORT).show()
-                            return@Button
-                        }
-
-                        isSaving = true
-                        val updatedProduct = Product(
-                            id = currentProductId!!,
-                            name = name.trim(),
-                            modelOrBarcode = modelOrBarcode.trim(),
-                            quantity = quantity.toIntOrNull() ?: 0,
-                            unitPrice = unitPrice.toDoubleOrNull() ?: 0.0
-                        )
-
-                        FirebaseDatabase.getInstance().getReference("inventory").child(currentProductId!!)
-                            .setValue(updatedProduct).addOnCompleteListener { task ->
-                                isSaving = false
-                                if (task.isSuccessful) {
-                                    Toast.makeText(context, "Producto actualizado correctamente", Toast.LENGTH_SHORT).show()
-                                    onBackClick()
-                                } else {
-                                    Toast.makeText(context, "Error al actualizar", Toast.LENGTH_LONG).show()
-                                }
-                            }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp),
-                    shape = RoundedCornerShape(28.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                    enabled = !isSaving
-                ) {
-                    if (isSaving) {
-                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp))
-                    } else {
-                        Text("Guardar Cambios", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    }
-                }
-            } else {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("Busca un producto para empezar a editar", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                EditProductViewModel.EditProductEffect.NotFound -> showNotFoundDialog = true
+                is EditProductViewModel.EditProductEffect.Error -> {
+                    errorMessage = effect.message
+                    showErrorDialog = true
                 }
             }
         }
     }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = {
+            M3TopBarWithBack(
+                title = strings.editProduct,
+                onBackClick = handleBack
+            )
+        }
+    ) { innerPadding ->
+        ScrollableColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(
+                horizontal = Dimens.ScreenPadding,
+                vertical = Dimens.FieldGap
+            ),
+            verticalArrangement = Arrangement.spacedBy(Dimens.FieldGap)
+        ) {
+            Text(
+                text = if (isEnglish) {
+                    "Search by product name or SKU:"
+                } else {
+                    "Busca por nombre de producto o coincidencia:"
+                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium
+            )
+
+            M3TextField(
+                value = state.searchQuery,
+                onValueChange = viewModel::onQueryChange,
+                label = strings.searchProductHint,
+                modifier = Modifier.focusRequester(searchFocus),
+                keyboardType = KeyboardType.Text,
+                imeAction = ImeAction.Search,
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        keyboardController?.hide()
+                        viewModel.onSearch()
+                    }
+                ),
+                trailingIcon = {
+                    IconButton(
+                        onClick = {
+                            keyboardController?.hide()
+                            viewModel.onSearch()
+                        },
+                        modifier = Modifier.size(Dimens.MinTouchTarget)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = strings.search,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            )
+
+            if (state.isSearching) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                )
+            }
+
+            // Resultados de búsqueda sin scroll anidado (Ítem 18 — reflow 200%)
+            if (state.searchResults.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
+                ) {
+                    state.searchResults.take(10).forEach { product ->
+                        EditSearchResultCard(
+                            product = product,
+                            strings = strings,
+                            onSelect = {
+                                keyboardController?.hide()
+                                viewModel.onSelectFromList(product)
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (state.isEditing) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                M3TextField(
+                    value = state.name,
+                    onValueChange = viewModel::onNameChange,
+                    label = if (isEnglish) "Product name" else "Nombre del producto",
+                    modifier = Modifier.focusRequester(nameFocus),
+                    keyboardType = KeyboardType.Text,
+                    imeAction = ImeAction.Next,
+                    keyboardActions = KeyboardActions(
+                        onNext = { modelFocus.requestFocus() }
+                    ),
+                    isError = state.nameError != null,
+                    errorMessage = state.nameError,
+                    enabled = !state.isSaving && !state.isDeleting
+                )
+
+                M3TextField(
+                    value = state.modelOrBarcode,
+                    onValueChange = viewModel::onModelChange,
+                    label = if (isEnglish) "Model / EAN-13" else "Modelo / EAN-13",
+                    modifier = Modifier.focusRequester(modelFocus),
+                    keyboardType = KeyboardType.Text,
+                    imeAction = ImeAction.Next,
+                    keyboardActions = KeyboardActions(
+                        onNext = { quantityFocus.requestFocus() }
+                    ),
+                    enabled = !state.isSaving && !state.isDeleting
+                )
+
+                M3TextField(
+                    value = state.quantity,
+                    onValueChange = viewModel::onQuantityChange,
+                    label = if (isEnglish) "Inventory quantity" else "Cantidad en inventario",
+                    modifier = Modifier.focusRequester(quantityFocus),
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Next,
+                    keyboardActions = KeyboardActions(
+                        onNext = { priceFocus.requestFocus() }
+                    ),
+                    isError = state.quantityError != null,
+                    errorMessage = state.quantityError,
+                    enabled = !state.isSaving && !state.isDeleting
+                )
+
+                M3TextField(
+                    value = state.unitPrice,
+                    onValueChange = viewModel::onPriceChange,
+                    label = "${strings.unitPriceLabel} (COP)",
+                    modifier = Modifier.focusRequester(priceFocus),
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done,
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            keyboardController?.hide()
+                            viewModel.onSave()
+                        }
+                    ),
+                    isError = state.priceError != null,
+                    errorMessage = state.priceError,
+                    enabled = !state.isSaving && !state.isDeleting
+                )
+
+                Spacer(modifier = Modifier.height(Dimens.ItemGap))
+
+                LoadingButton(
+                    text = strings.save,
+                    onClick = { viewModel.onSave() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = Dimens.ButtonHeight),
+                    isLoading = state.isSaving,
+                    enabled = state.canSubmit,
+                    loadingText = strings.loading
+                )
+
+                OutlinedButton(
+                    onClick = { showDeleteDialog = true },
+                    enabled = !state.isSaving && !state.isDeleting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = Dimens.ButtonHeight),
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (!state.isSaving && !state.isDeleting) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    )
+                ) {
+                    if (state.isDeleting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = MaterialTheme.colorScheme.error,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(Dimens.ItemGap))
+                        Text(
+                            text = strings.loading,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = null,
+                            modifier = Modifier.size(Dimens.IconSize)
+                        )
+                        Spacer(modifier = Modifier.width(Dimens.ItemGap))
+                        Text(
+                            text = strings.deleteProduct,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            } else if (!state.isSearching && state.searchResults.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = Dimens.SectionGap),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(Dimens.MinTouchTarget)
+                    )
+                    Text(
+                        text = if (isEnglish) {
+                            "Search for a product to start editing"
+                        } else {
+                            "Busca un producto para empezar a editar"
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+    }
+
+    VanVaultDialog(
+        showDialog = showNotFoundDialog,
+        title = strings.noResultsTitle,
+        message = if (isEnglish) {
+            "This product is not registered yet. Go to Add product to create it."
+        } else {
+            "El producto no se encuentra agregado. Por favor dirígete a la pantalla Agregar producto."
+        },
+        onDismiss = { showNotFoundDialog = false }
+    )
+
+    VanVaultDialog(
+        showDialog = showErrorDialog,
+        title = if (isEnglish) "Error" else "Error",
+        message = errorMessage,
+        onDismiss = { showErrorDialog = false }
+    )
+
+    ConfirmActionDialog(
+        showDialog = showDiscardDialog,
+        title = strings.discardTitle,
+        message = strings.discardMessage,
+        confirmLabel = strings.discardConfirm,
+        dismissLabel = strings.cancel,
+        isDestructive = true,
+        onConfirm = onBackClick,
+        onDismiss = { showDiscardDialog = false }
+    )
+
+    ConfirmActionDialog(
+        showDialog = showDeleteDialog,
+        title = strings.confirmDeleteProductTitle,
+        message = strings.confirmDeleteProductMsg,
+        confirmLabel = strings.delete,
+        dismissLabel = strings.cancel,
+        icon = Icons.Filled.Delete,
+        itemName = state.name.trim().ifEmpty { null },
+        isDestructive = true,
+        onConfirm = { viewModel.onDelete() },
+        onDismiss = { showDeleteDialog = false }
+    )
 }
 
+private data class EditStockVisual(
+    val label: String,
+    val color: Color,
+    val icon: ImageVector
+)
+
+@Composable
+private fun editStockVisualFor(product: Product, strings: AppStrings): EditStockVisual =
+    when (product.stockStatus) {
+        StockStatus.AVAILABLE -> EditStockVisual(
+            label = strings.statusAvailable,
+            color = MaterialTheme.successColor,
+            icon = Icons.Filled.CheckCircle
+        )
+        StockStatus.LOW_STOCK -> EditStockVisual(
+            label = strings.statusLowStock,
+            color = MaterialTheme.warningColor,
+            icon = Icons.Filled.Warning
+        )
+        StockStatus.OUT_OF_STOCK -> EditStockVisual(
+            label = strings.statusOutOfStock,
+            color = MaterialTheme.colorScheme.error,
+            icon = Icons.Filled.Cancel
+        )
+    }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditSearchResultCard(
+    product: Product,
+    strings: AppStrings,
+    onSelect: () -> Unit
+) {
+    val visual = editStockVisualFor(product, strings)
+    val quantityText = "${product.quantity} ${strings.unitsSuffix}"
+    val priceText = product.unitPrice.toDisplayString()
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .minTouchTarget()
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onSelect)
+            .merged(
+                description = "${product.name}, SKU ${product.modelOrBarcode}, ${visual.label}, $quantityText, $priceText",
+                state = visual.label,
+                role = Role.Button
+            ),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(Dimens.CardPadding),
+            verticalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
+        ) {
+            Text(
+                text = product.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "SKU: ${product.modelOrBarcode}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Dimens.CardGap),
+                verticalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
+                ) {
+                    Icon(
+                        imageVector = visual.icon,
+                        contentDescription = null,
+                        tint = visual.color,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "${visual.label} · $quantityText",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = visual.color,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Text(
+                    text = priceText,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
+}
