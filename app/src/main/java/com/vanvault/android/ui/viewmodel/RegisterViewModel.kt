@@ -33,37 +33,98 @@ class RegisterViewModel @Inject constructor(
     val effects: SharedFlow<RegisterEffect> = _effects.asSharedFlow()
 
     /**
-     * Cambia el nombre. Validacion simple (no se valida regex aqui —
-     * eso lo hace el UseCase al enviar).
+     * Cambia el nombre y limpia el error en línea del campo.
      */
-    fun onNameChange(v: String) = _uiState.update { it.copy(name = v, errorMessage = null) }
-    fun onEmailChange(v: String) = _uiState.update { it.copy(email = v, errorMessage = null) }
-    fun onPasswordChange(v: String) = _uiState.update { it.copy(password = v, errorMessage = null) }
-    fun onConfirmPasswordChange(v: String) = _uiState.update { it.copy(confirmPassword = v, errorMessage = null) }
+    fun onNameChange(v: String) = _uiState.update {
+        it.copy(name = v, nameError = null, errorMessage = null)
+    }
+
+    fun onPhoneChange(v: String) = _uiState.update {
+        it.copy(phone = v, errorMessage = null)
+    }
+
+    fun onEmailChange(v: String) = _uiState.update {
+        it.copy(email = v, emailError = null, errorMessage = null)
+    }
+
+    fun onPasswordChange(v: String) = _uiState.update {
+        it.copy(password = v, passwordError = null, confirmPasswordError = null, errorMessage = null)
+    }
+
+    fun onConfirmPasswordChange(v: String) = _uiState.update {
+        it.copy(confirmPassword = v, confirmPasswordError = null, errorMessage = null)
+    }
 
     /**
-     * Llamado por la UI tras mostrar [RegisterEffect.Error] para limpiar el state.
+     * Llamado por la UI tras mostrar el diálogo de error para limpiar el state.
      */
     fun onErrorShown() {
         _uiState.update { it.copy(errorMessage = null) }
     }
 
     fun onRegister() {
-        if (_uiState.value.isSubmitting) return
         val s = _uiState.value
-        if (s.name.isBlank() || s.email.isBlank() || s.password.isBlank() || s.confirmPassword.isBlank()) {
-            _uiState.update { it.copy(errorMessage = "Por favor llena todos los campos para registrarte.") }
+        if (s.isSubmitting) return
+
+        val trimmedName = s.name.trim()
+        val trimmedEmail = s.email.trim().lowercase()
+
+        val nameErr = when {
+            trimmedName.isBlank() -> "El nombre es obligatorio."
+            trimmedName.length < 3 -> "El nombre debe tener al menos 3 caracteres."
+            else -> null
+        }
+
+        val emailErr = when {
+            trimmedEmail.isBlank() -> "El correo electrónico es obligatorio."
+            trimmedEmail.length > MAX_EMAIL_LENGTH -> "El correo electrónico es demasiado largo."
+            !EMAIL_REGEX.matches(trimmedEmail) -> "El correo debe ser una dirección válida."
+            else -> null
+        }
+
+        val passwordErr = when {
+            s.password.isBlank() -> "La contraseña es obligatoria."
+            !PASSWORD_REGEX.matches(s.password) ->
+                "La contraseña debe tener al menos 8 caracteres, una mayúscula, una minúscula y un número."
+            else -> null
+        }
+
+        val confirmPasswordErr = when {
+            s.confirmPassword.isBlank() -> "Confirma tu contraseña."
+            s.password != s.confirmPassword -> "Las contraseñas no coinciden."
+            else -> null
+        }
+
+        if (nameErr != null || emailErr != null || passwordErr != null || confirmPasswordErr != null) {
+            _uiState.update {
+                it.copy(
+                    nameError = nameErr,
+                    emailError = emailErr,
+                    passwordError = passwordErr,
+                    confirmPasswordError = confirmPasswordErr,
+                    errorMessage = null
+                )
+            }
             return
         }
 
-        _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
+        _uiState.update {
+            it.copy(
+                isSubmitting = true,
+                nameError = null,
+                emailError = null,
+                passwordError = null,
+                confirmPasswordError = null,
+                errorMessage = null
+            )
+        }
         viewModelScope.launch {
             val result = registerUseCase(
-                name = s.name,
-                email = s.email,
+                name = trimmedName,
+                email = trimmedEmail,
                 password = s.password,
                 confirmPassword = s.confirmPassword,
-                phone = null  // El campo phone se agrega cuando lo pida la UI
+                phone = s.phone
             )
             _uiState.update { it.copy(isSubmitting = false) }
             result
@@ -71,21 +132,32 @@ class RegisterViewModel @Inject constructor(
                     _effects.tryEmit(RegisterEffect.Success(profile.email))
                 }
                 .onFailure { e ->
-                    val msg = e.message ?: "Error desconocido al registrar"
+                    val msg = e.message ?: "Error desconocido al registrar."
                     _uiState.update { it.copy(errorMessage = msg) }
                 }
         }
+    }
+
+    companion object {
+        private const val MAX_EMAIL_LENGTH = 254
+        private val EMAIL_REGEX = Regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
+        private val PASSWORD_REGEX = Regex("^(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z]).{8,}$")
     }
 }
 
 data class RegisterUiState(
     val name: String = "",
+    val phone: String = "",
     val email: String = "",
     val password: String = "",
     val confirmPassword: String = "",
     val passwordVisible: Boolean = false,
     val isSubmitting: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val nameError: String? = null,
+    val emailError: String? = null,
+    val passwordError: String? = null,
+    val confirmPasswordError: String? = null
 )
 
 sealed interface RegisterEffect {

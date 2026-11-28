@@ -43,6 +43,24 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setNotifyProblemReported(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setNotifyProblemReported(enabled)
+        }
+    }
+
+    fun setNotifyTechOnWay(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setNotifyTechOnWay(enabled)
+        }
+    }
+
+    fun setNotifyTechArrived(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setNotifyTechArrived(enabled)
+        }
+    }
+
     fun setLanguage(language: Language) {
         viewModelScope.launch {
             repository.setLanguage(language)
