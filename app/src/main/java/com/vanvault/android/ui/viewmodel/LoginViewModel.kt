@@ -32,8 +32,13 @@ class LoginViewModel @Inject constructor(
     private val _effects = MutableSharedFlow<LoginEffect>(extraBufferCapacity = 2)
     val effects: SharedFlow<LoginEffect> = _effects.asSharedFlow()
 
-    fun onEmailChange(v: String) = _uiState.update { it.copy(email = v, errorMessage = null) }
-    fun onPasswordChange(v: String) = _uiState.update { it.copy(password = v, errorMessage = null) }
+    fun onEmailChange(v: String) = _uiState.update {
+        it.copy(email = v, emailError = null, errorMessage = null)
+    }
+
+    fun onPasswordChange(v: String) = _uiState.update {
+        it.copy(password = v, passwordError = null, errorMessage = null)
+    }
 
     fun onTogglePasswordVisibility() {
         _uiState.update { it.copy(passwordVisible = !it.passwordVisible) }
@@ -46,16 +51,41 @@ class LoginViewModel @Inject constructor(
     fun onLogin() {
         val s = _uiState.value
         if (s.isSubmitting) return
-        if (s.email.isBlank() || s.password.isBlank()) {
+
+        val trimmedEmail = s.email.trim()
+        val emailErr = when {
+            trimmedEmail.isBlank() -> "Ingresa tu correo electrónico."
+            !EMAIL_REGEX.matches(trimmedEmail) -> "Ingresa una dirección de correo electrónico válida."
+            else -> null
+        }
+        val passwordErr = when {
+            s.password.isBlank() -> "Ingresa tu contraseña."
+            s.password.length < LoginUseCase.MIN_PASSWORD_LENGTH ->
+                "La contraseña debe tener al menos ${LoginUseCase.MIN_PASSWORD_LENGTH} caracteres."
+            else -> null
+        }
+
+        if (emailErr != null || passwordErr != null) {
             _uiState.update {
-                it.copy(errorMessage = "Por favor, llena todos los campos para poder iniciar sesion.")
+                it.copy(
+                    emailError = emailErr,
+                    passwordError = passwordErr,
+                    errorMessage = null
+                )
             }
             return
         }
 
-        _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
+        _uiState.update {
+            it.copy(
+                isSubmitting = true,
+                emailError = null,
+                passwordError = null,
+                errorMessage = null
+            )
+        }
         viewModelScope.launch {
-            val result = loginUseCase(s.email, s.password)
+            val result = loginUseCase(trimmedEmail, s.password)
             _uiState.update { it.copy(isSubmitting = false) }
             result
                 .onSuccess { profile ->
@@ -63,7 +93,7 @@ class LoginViewModel @Inject constructor(
                         _effects.tryEmit(LoginEffect.Success(profile))
                     } else {
                         _uiState.update {
-                            it.copy(errorMessage = "Verifica tu correo electronico primero.")
+                            it.copy(errorMessage = "Verifica tu correo electrónico primero.")
                         }
                     }
                 }
@@ -75,21 +105,25 @@ class LoginViewModel @Inject constructor(
     }
 
     /**
-     * Mapea errores de Firebase a mensajes amigables en espanol.
+     * Mapea errores de Firebase a mensajes amigables en español.
      */
     private fun mapFirebaseError(raw: String?): String {
         val m = raw.orEmpty().lowercase()
         return when {
             "no user record" in m || "user not found" in m ->
-                "No existe una cuenta con este correo."
+                "No existe una cuenta con este correo electrónico."
             "password is invalid" in m || "wrong password" in m ->
-                "Contrasena incorrecta."
+                "Contraseña incorrecta."
             "network" in m || "timeout" in m ->
-                "Sin conexion. Verifica tu red."
+                "Sin conexión. Verifica tu red."
             "too many requests" in m ->
-                "Demasiados intentos. Intenta mas tarde."
-            else -> raw ?: "Error desconocido al iniciar sesion"
+                "Demasiados intentos. Intenta más tarde."
+            else -> raw ?: "Error desconocido al iniciar sesión."
         }
+    }
+
+    companion object {
+        private val EMAIL_REGEX = Regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
     }
 }
 
@@ -98,7 +132,9 @@ data class LoginUiState(
     val password: String = "",
     val passwordVisible: Boolean = false,
     val isSubmitting: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val emailError: String? = null,
+    val passwordError: String? = null
 )
 
 sealed interface LoginEffect {
