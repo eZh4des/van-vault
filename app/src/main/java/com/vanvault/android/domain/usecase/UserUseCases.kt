@@ -42,3 +42,13 @@ class SignOutUseCase @Inject constructor(
 ) {
     suspend operator fun invoke(): Result<Unit> = repository.signOut()
 }
+
+/**
+ * Activa o desactiva la autenticación de dos factores (TOTP) del usuario actual.
+ */
+class SaveTwoFactorUseCase @Inject constructor(
+    private val repository: UserRepository
+) {
+    suspend operator fun invoke(enabled: Boolean, secret: String?): Result<Unit> =
+        repository.saveTwoFactor(enabled, secret)
+}

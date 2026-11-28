@@ -34,6 +34,9 @@ enum class ThemeMode(val displayName: String, val storageKey: String) {
 data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val isNotificationsEnabled: Boolean = true,
+    val notifyProblemReported: Boolean = true,
+    val notifyTechOnWay: Boolean = true,
+    val notifyTechArrived: Boolean = true,
     val language: Language = Language.SPANISH_MX
 ) {
     /**

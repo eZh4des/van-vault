@@ -25,14 +25,14 @@ class LoginUseCase @Inject constructor(
     suspend operator fun invoke(email: String, password: String): Result<UserProfile> {
         val vEmail = email.trim()
         if (vEmail.isBlank()) return Result.failure(
-            IllegalArgumentException("El correo es obligatorio")
+            IllegalArgumentException("El correo electrónico es obligatorio")
         )
 
         if (password.isBlank()) return Result.failure(
-            IllegalArgumentException("La contrasena es obligatoria")
+            IllegalArgumentException("La contraseña es obligatoria")
         )
         if (password.length < MIN_PASSWORD_LENGTH) return Result.failure(
-            IllegalArgumentException("La contrasena debe tener al menos $MIN_PASSWORD_LENGTH caracteres")
+            IllegalArgumentException("La contraseña debe tener al menos $MIN_PASSWORD_LENGTH caracteres")
         )
 
         return repository.loginUser(vEmail, password)

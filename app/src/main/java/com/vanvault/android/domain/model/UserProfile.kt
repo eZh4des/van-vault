@@ -17,7 +17,13 @@ data class UserProfile(
     val phone: String? = null,
     val isEmailVerified: Boolean = false,
     val role: UserRole = UserRole.CLIENT,
-    val initials: String = computeInitials(displayName, email)
+    val initials: String = computeInitials(displayName, email),
+    val createdBy: String? = null,
+    val createdAt: Long = 0L,
+    val isSuperAdmin: Boolean = false,
+    val twoFactorEnabled: Boolean = false,
+    val twoFactorSecret: String? = null,
+    val isActive: Boolean = true
 ) {
     /**
      * Devuelve el nombre completo para mostrar (displayName).
