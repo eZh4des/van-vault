@@ -1,7 +1,11 @@
 package com.vanvault.android.di
 
 import com.vanvault.android.data.repository.ProductRepositoryImpl
+import com.vanvault.android.data.repository.ServiceRepositoryImpl
+import com.vanvault.android.data.repository.UserRepositoryImpl
 import com.vanvault.android.domain.repository.ProductRepository
+import com.vanvault.android.domain.repository.ServiceRepository
+import com.vanvault.android.domain.repository.UserRepository
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -27,7 +31,9 @@ abstract class RepositoryModule {
 
     @Binds
     @Singleton
-    abstract fun bindUserRepository(
-        impl: com.vanvault.android.data.repository.UserRepositoryImpl
-    ): com.vanvault.android.domain.repository.UserRepository
+    abstract fun bindUserRepository(impl: UserRepositoryImpl): UserRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindServiceRepository(impl: ServiceRepositoryImpl): ServiceRepository
 }

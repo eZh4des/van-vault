@@ -4,14 +4,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Receipt
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -20,20 +22,47 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.vanvault.android.domain.model.UserRole
+import com.vanvault.android.ui.i18n.LocalAppStrings
 
 enum class NavItem {
-    HOME, INVENTORY, SALES, PROFILE
+    HOME, INVENTORY, SALES, MAP, PROFILE
 }
+
+private data class NavDestination(
+    val item: NavItem,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+)
 
 @Composable
 fun VanVaultBottomNavBar(
     currentRoute: NavItem,
-    onNavigate: (NavItem) -> Unit
+    onNavigate: (NavItem) -> Unit,
+    userRole: UserRole = UserRole.ADMIN
 ) {
-    val outlineColor = MaterialTheme.colorScheme.outline
+    val strings = LocalAppStrings.current
+    val outlineColor = MaterialTheme.colorScheme.outlineVariant
+
+    val destinations = when (userRole) {
+        UserRole.CLIENT -> listOf(
+            NavDestination(NavItem.HOME, strings.navHome, Icons.Filled.Home, Icons.Outlined.Home),
+            NavDestination(NavItem.MAP, strings.navMap, Icons.Filled.Map, Icons.Outlined.Map),
+            NavDestination(NavItem.PROFILE, strings.navProfile, Icons.Filled.Person, Icons.Outlined.Person)
+        )
+        UserRole.TECHNICIAN, UserRole.ADMIN -> listOf(
+            NavDestination(NavItem.HOME, strings.navHome, Icons.Filled.Home, Icons.Outlined.Home),
+            NavDestination(NavItem.INVENTORY, strings.navInventory, Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
+            NavDestination(NavItem.SALES, strings.navSales, Icons.Filled.Receipt, Icons.Outlined.Receipt),
+            NavDestination(NavItem.PROFILE, strings.navProfile, Icons.Filled.Person, Icons.Outlined.Person)
+        )
+    }
+
     NavigationBar(
         modifier = Modifier
             .fillMaxWidth()
@@ -48,68 +77,36 @@ fun VanVaultBottomNavBar(
         containerColor = MaterialTheme.colorScheme.surface,
         tonalElevation = 0.dp
     ) {
-        val selectedColor = MaterialTheme.colorScheme.primary
-        val unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant
-        val indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
-
         val colors = NavigationBarItemDefaults.colors(
-            selectedIconColor = selectedColor,
-            selectedTextColor = selectedColor,
-            indicatorColor = indicatorColor,
-            unselectedIconColor = unselectedColor,
-            unselectedTextColor = unselectedColor
+            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            selectedTextColor = MaterialTheme.colorScheme.primary,
+            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        NavigationBarItem(
-            selected = currentRoute == NavItem.HOME,
-            onClick = { onNavigate(NavItem.HOME) },
-            icon = {
-                Icon(
-                    imageVector = if (currentRoute == NavItem.HOME) Icons.Filled.Home else Icons.Outlined.Home,
-                    contentDescription = "Inicio"
-                )
-            },
-            label = { Text("Inicio", fontWeight = if (currentRoute == NavItem.HOME) FontWeight.SemiBold else FontWeight.Normal) },
-            colors = colors
-        )
-
-        NavigationBarItem(
-            selected = currentRoute == NavItem.INVENTORY,
-            onClick = { onNavigate(NavItem.INVENTORY) },
-            icon = {
-                Icon(
-                    imageVector = if (currentRoute == NavItem.INVENTORY) Icons.Filled.Inventory2 else Icons.Outlined.Inventory2,
-                    contentDescription = "Inventario"
-                )
-            },
-            label = { Text("Inventario", fontWeight = if (currentRoute == NavItem.INVENTORY) FontWeight.SemiBold else FontWeight.Normal) },
-            colors = colors
-        )
-
-        NavigationBarItem(
-            selected = currentRoute == NavItem.SALES,
-            onClick = { onNavigate(NavItem.SALES) },
-            icon = {
-                Icon(
-                    imageVector = if (currentRoute == NavItem.SALES) Icons.Filled.Receipt else Icons.Outlined.Receipt,
-                    contentDescription = "Ventas"
-                )
-            },
-            label = { Text("Ventas", fontWeight = if (currentRoute == NavItem.SALES) FontWeight.SemiBold else FontWeight.Normal) },
-            colors = colors
-        )
-
-        NavigationBarItem(
-            selected = currentRoute == NavItem.PROFILE,
-            onClick = { onNavigate(NavItem.PROFILE) },
-            icon = {
-                Icon(
-                    imageVector = if (currentRoute == NavItem.PROFILE) Icons.Filled.Person else Icons.Outlined.Person,
-                    contentDescription = "Perfil"
-                )
-            },
-            label = { Text("Perfil", fontWeight = if (currentRoute == NavItem.PROFILE) FontWeight.SemiBold else FontWeight.Normal) },
-            colors = colors
-        )
+        destinations.forEach { dest ->
+            val selected = currentRoute == dest.item
+            NavigationBarItem(
+                selected = selected,
+                onClick = { onNavigate(dest.item) },
+                icon = {
+                    Icon(
+                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                        contentDescription = dest.label
+                    )
+                },
+                label = {
+                    Text(
+                        text = dest.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                colors = colors
+            )
+        }
     }
 }

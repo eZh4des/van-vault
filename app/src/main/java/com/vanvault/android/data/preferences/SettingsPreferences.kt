@@ -39,6 +39,9 @@ class SettingsPreferences @Inject constructor(
     private object PreferencesKeys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+        val NOTIFY_PROBLEM_REPORTED = booleanPreferencesKey("notify_problem_reported")
+        val NOTIFY_TECH_ON_WAY = booleanPreferencesKey("notify_tech_on_way")
+        val NOTIFY_TECH_ARRIVED = booleanPreferencesKey("notify_tech_arrived")
         val LANGUAGE = stringPreferencesKey("language")
     }
 
@@ -46,6 +49,9 @@ class SettingsPreferences @Inject constructor(
         UserSettings(
             themeMode = ThemeMode.fromStorageKey(preferences[PreferencesKeys.THEME_MODE]),
             isNotificationsEnabled = preferences[PreferencesKeys.NOTIFICATIONS_ENABLED] ?: true,
+            notifyProblemReported = preferences[PreferencesKeys.NOTIFY_PROBLEM_REPORTED] ?: true,
+            notifyTechOnWay = preferences[PreferencesKeys.NOTIFY_TECH_ON_WAY] ?: true,
+            notifyTechArrived = preferences[PreferencesKeys.NOTIFY_TECH_ARRIVED] ?: true,
             language = preferences[PreferencesKeys.LANGUAGE]?.let { code ->
                 Language.entries.find { it.code == code }
             } ?: Language.SPANISH_MX
@@ -61,6 +67,24 @@ class SettingsPreferences @Inject constructor(
     override suspend fun setNotificationsEnabled(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.NOTIFICATIONS_ENABLED] = enabled
+        }
+    }
+
+    override suspend fun setNotifyProblemReported(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.NOTIFY_PROBLEM_REPORTED] = enabled
+        }
+    }
+
+    override suspend fun setNotifyTechOnWay(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.NOTIFY_TECH_ON_WAY] = enabled
+        }
+    }
+
+    override suspend fun setNotifyTechArrived(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.NOTIFY_TECH_ARRIVED] = enabled
         }
     }
 

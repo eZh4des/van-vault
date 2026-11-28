@@ -38,22 +38,22 @@ class RegisterUseCase @Inject constructor(
         if (vName.length < 3) return Result.failure(IllegalArgumentException("El nombre debe tener al menos 3 caracteres"))
 
         val vEmail = email.trim().lowercase()
-        if (vEmail.isBlank()) return Result.failure(IllegalArgumentException("El correo es obligatorio"))
+        if (vEmail.isBlank()) return Result.failure(IllegalArgumentException("El correo electrónico es obligatorio"))
         if (!vEmail.matches(EMAIL_REGEX)) {
             return Result.failure(IllegalArgumentException(
-                "El correo debe ser una direccion valida."
+                "El correo debe ser una dirección válida."
             ))
         }
         if (vEmail.length > 254) {
-            return Result.failure(IllegalArgumentException("El correo es demasiado largo"))
+            return Result.failure(IllegalArgumentException("El correo electrónico es demasiado largo"))
         }
 
         if (password != confirmPassword) {
-            return Result.failure(IllegalArgumentException("Las contrasenas no coinciden"))
+            return Result.failure(IllegalArgumentException("Las contraseñas no coinciden"))
         }
         if (!password.matches(PASSWORD_REGEX)) {
             return Result.failure(IllegalArgumentException(
-                "La contrasena debe tener al menos 8 caracteres, una mayuscula, una minuscula y un numero."
+                "La contraseña debe tener al menos 8 caracteres, una mayúscula, una minúscula y un número."
             ))
         }
 

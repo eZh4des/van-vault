@@ -9,15 +9,7 @@ import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 
 /**
- * Provee las dependencias de Firebase a nivel de aplicación.
- *
- * **Por qué**: aunque `FirebaseAuth.getInstance()` ya es singleton internamente,
- * centralizar aquí cumple "Decoupling" (Pragmatic Programmer): si Firebase
- * se reemplaza por otro backend, solo cambiamos este módulo.
- *
- * Pragmatic tip: las rutas de Firebase (`inventory`, `searchIndex`) son
- * detalles de la implementación, no del dominio. Viven en `ProductRepositoryImpl`
- * como `companion object` constants.
+ * Provee las dependencias de Firebase a nivel de aplicación (100% compatible con plan Spark $0).
  */
 @Module
 @InstallIn(SingletonComponent::class)
