@@ -1,7 +1,9 @@
 package com.vanvault.android.ui.components
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -10,19 +12,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.vanvault.android.ui.theme.Dimens
 
 /**
  * Estado vacío reutilizable para cualquier lista/vista de la app.
  *
- * Cumple T07 de la auditoria: cuando una lista no tiene datos, la app debe
- * mostrar un mensaje orientador con una accion clara en lugar de una
- * pantalla en blanco.
+ * Cumple auditoría Items 02, 12, 15, 17, 18.
  *
- * Cumple:
- *  - Item 15: boton de accion >= 48dp
- *  - Item 17: el icono es decorativo (contentDescription = null) porque el
- *    titulo ya describe el estado
- *  - Item 18: layout vertical que reflowea al 200% de fuente
+ * @param scrollable Si es `true`, ocupa todo el viewport y agrega scroll vertical propio
+ *   (para pantallas donde `EmptyState` es hijo directo de un contenedor sin scroll).
+ *   Por defecto es `false` para evitar anidar `verticalScroll` dentro de `ScrollableColumn`
+ *   o `LazyColumn`, lo que en Compose lanza `IllegalStateException` por altura infinita.
  */
 @Composable
 fun EmptyState(
@@ -31,12 +31,22 @@ fun EmptyState(
     description: String,
     modifier: Modifier = Modifier,
     actionLabel: String? = null,
-    onAction: (() -> Unit)? = null
+    onAction: (() -> Unit)? = null,
+    scrollable: Boolean = false
 ) {
-    Column(
-        modifier = modifier
+    val containerModifier = if (scrollable) {
+        modifier
             .fillMaxSize()
-            .padding(32.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(Dimens.SectionGap)
+    } else {
+        modifier
+            .fillMaxWidth()
+            .padding(Dimens.SectionGap)
+    }
+
+    Column(
+        modifier = containerModifier,
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -50,11 +60,11 @@ fun EmptyState(
                     imageVector = icon,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.size(Dimens.MinTouchTarget)
                 )
             }
         }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(Dimens.SectionGap))
         Text(
             text = title,
             style = MaterialTheme.typography.titleLarge,
@@ -62,7 +72,7 @@ fun EmptyState(
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(Dimens.ItemGap))
         Text(
             text = description,
             style = MaterialTheme.typography.bodyMedium,
@@ -70,10 +80,11 @@ fun EmptyState(
             textAlign = TextAlign.Center
         )
         if (actionLabel != null && onAction != null) {
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(Dimens.SectionGap))
             Button(
                 onClick = onAction,
-                modifier = Modifier.heightIn(min = 48.dp)
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.heightIn(min = Dimens.MinTouchTarget)
             ) {
                 Text(actionLabel)
             }

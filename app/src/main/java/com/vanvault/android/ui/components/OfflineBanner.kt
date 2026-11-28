@@ -21,6 +21,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.vanvault.android.ui.i18n.LocalAppStrings
+import com.vanvault.android.ui.theme.Dimens
 
 /**
  * Banner de modo sin conexión.
@@ -38,6 +40,7 @@ fun OfflineBanner(
     modifier: Modifier = Modifier,
     onRetry: (() -> Unit)? = null
 ) {
+    val strings = LocalAppStrings.current
     AnimatedVisibility(
         visible = !isOnline,
         enter = fadeIn() + expandVertically(),
@@ -49,21 +52,21 @@ fun OfflineBanner(
                 .fillMaxWidth()
                 .semantics {
                     liveRegion = LiveRegionMode.Polite
-                    contentDescription = "Sin conexión a Internet"
+                    contentDescription = strings.offlineTitle
                 },
             color = MaterialTheme.colorScheme.errorContainer,
             contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            shape = RoundedCornerShape(12.dp)
+            shape = MaterialTheme.shapes.medium
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = Dimens.HorizontalPadding, vertical = Dimens.CardGap),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(Dimens.AvatarMedium)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -73,26 +76,26 @@ fun OfflineBanner(
                         )
                     }
                 }
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(Dimens.CardGap))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Sin conexión a Internet",
+                        text = strings.offlineTitle,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Los datos pueden estar desactualizados",
+                        text = strings.offlineSubtitle,
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
                 if (onRetry != null) {
                     IconButton(
                         onClick = onRetry,
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(Dimens.MinTouchTarget)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Refresh,
-                            contentDescription = "Reintentar conexión",
+                            contentDescription = strings.retry,
                             tint = MaterialTheme.colorScheme.onErrorContainer
                         )
                     }

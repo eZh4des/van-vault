@@ -12,10 +12,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.vanvault.android.ui.theme.Dimens
 
 /**
  * Avatar circular con iniciales — reutilizable.
@@ -23,29 +23,42 @@ import androidx.compose.ui.unit.sp
  * Inspirado en el SVG `screen-settings.svg` (avatar 80dp #FEE2E2).
  *
  * Cumple:
+ *  - Item 02: Usa [Dimens.AvatarLarge] por defecto
+ *  - Item 03: Tipografía basada exclusivamente en [MaterialTheme.typography] (cero `.sp` hardcodeado)
+ *  - Item 16: Alto contraste por defecto (`onPrimaryContainer` sobre `primaryContainer`)
+ *  - Item 17: `semantics(mergeDescendants = true)` con `contentDescription` para TalkBack
  *  - WCAG 2.5.8: si el contenedor es focuseable, target >= 48dp
- *  - A11y: contentDescription = nombre del usuario (TalkBack anuncia "Administrador D V")
  *
- * Pragmatic tip: Color como parametro permite al caller controlar el fondo
- * segun el contexto (rosa para perfil, gris para cuentas deshabilitadas, etc).
+ * @param textStyle Estilo tipográfico explícito de [MaterialTheme.typography]. Si es `null`,
+ *   se resuelve automáticamente a partir de [fontSizeSp] manteniendo compatibilidad con llamadores existentes.
  */
 @Composable
 fun AvatarCircle(
     initials: String,
     contentDescription: String?,
     modifier: Modifier = Modifier,
-    size: Dp = 80.dp,
+    size: Dp = Dimens.AvatarLarge,
     backgroundColor: Color = MaterialTheme.colorScheme.primaryContainer,
-    contentColor: Color = MaterialTheme.colorScheme.primary,
-    fontSizeSp: Int = 32
+    contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    fontSizeSp: Int = 32,
+    textStyle: TextStyle? = null
 ) {
+    val resolvedTextStyle = textStyle ?: when {
+        fontSizeSp >= 26 -> MaterialTheme.typography.headlineMedium
+        fontSizeSp >= 20 -> MaterialTheme.typography.headlineSmall
+        fontSizeSp >= 16 -> MaterialTheme.typography.titleMedium
+        else -> MaterialTheme.typography.titleSmall
+    }
+
     Surface(
         shape = CircleShape,
         color = backgroundColor,
         contentColor = contentColor,
         modifier = modifier
             .size(size)
-            .semantics { contentDescription?.let { this.contentDescription = it } }
+            .semantics(mergeDescendants = true) {
+                contentDescription?.let { this.contentDescription = it }
+            }
     ) {
         Box(
             modifier = Modifier.size(size),
@@ -53,10 +66,10 @@ fun AvatarCircle(
         ) {
             Text(
                 text = initials,
-                style = MaterialTheme.typography.headlineSmall,
+                style = resolvedTextStyle,
                 fontWeight = FontWeight.Bold,
-                fontSize = fontSizeSp.sp,
-                color = contentColor
+                color = contentColor,
+                maxLines = 1
             )
         }
     }
