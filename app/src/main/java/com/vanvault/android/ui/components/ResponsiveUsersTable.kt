@@ -1,104 +1,140 @@
 package com.vanvault.android.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.vanvault.android.domain.model.AdminUser
-import com.vanvault.android.domain.model.UserRole
+import com.vanvault.android.domain.model.UserRole
+import com.vanvault.android.ui.i18n.AppStrings
+import com.vanvault.android.ui.i18n.EnglishStrings
+import com.vanvault.android.ui.i18n.LocalAppStrings
+import com.vanvault.android.ui.theme.Dimens
 import com.vanvault.android.ui.theme.successColor
+import com.vanvault.android.ui.util.A11y.merged
 
 /**
- * Tabla responsive de usuarios — vista adaptativa al zoom.
+ * Tabla responsive de usuarios con distinción visual y semántica de los 3 roles
+ * ([UserRole.ADMIN], [UserRole.TECHNICIAN], [UserRole.CLIENT]).
  *
- * **Adaptabilidad** (cumple Item 02 de la auditoria — multiples factores de forma):
- *  - Compact (ancho < 480dp, tipico telefono vertical):
- *    * Email debajo del nombre (sin columna email)
- *    * Rol mas pequeno
- *  - Medium (480-720dp, telefono landscape o tablet pequena):
- *    * Email a la derecha, rol a la derecha
- *  - Expanded (>= 720dp, tablet horizontal / desktop):
- *    * Email + rol + estado en columnas separadas
+ * **Adaptabilidad** (Item 02 — múltiples factores de forma):
+ *  - Compact (`< 480.dp`): tarjeta apilada con avatar, correo, badge de rol y estado activo
+ *  - Medium (`480.dp..720.dp`): filas con 3 columnas (usuario, correo, rol)
+ *  - Expanded (`>= 720.dp`): filas con `FlowRow` de 4 columnas (usuario, correo, rol, estado)
  *
- * **Touch targets**: 64dp minimo por fila (mas generoso que el WCAG 2.5.8
- * de 48dp, para tabular data).
- *
- * **Accesibilidad**: cada fila tiene contentDescription con todos los
- * campos para TalkBack.
+ * **Accesibilidad**:
+ *  - Cada fila mide >= 64.dp (WCAG 2.5.8) y agrupa sus metadatos con [merged] (Item 17)
+ *  - Independencia del color (Item 19): rol y estado activo siempre combinan color + ícono + texto
  */
 @Composable
 fun ResponsiveUsersTable(
     users: List<AdminUser>,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
+    val isEnglish = strings == EnglishStrings
+
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        // 480dp = breakpoint entre compact y medium (~)
-        // 720dp = breakpoint entre medium y expanded
-        val width = maxWidth
         when {
-            width < 480.dp -> CompactUsersList(users)
-            width < 720.dp -> MediumUsersTable(users)
-            else -> ExpandedUsersTable(users)
+            maxWidth < 480.dp -> CompactUsersList(users, strings, isEnglish)
+            maxWidth < 720.dp -> MediumUsersTable(users, strings, isEnglish)
+            else -> ExpandedUsersTable(users, strings, isEnglish)
         }
     }
 }
 
 @Composable
-private fun CompactUsersList(users: List<AdminUser>) {
+private fun CompactUsersList(
+    users: List<AdminUser>,
+    strings: AppStrings,
+    isEnglish: Boolean
+) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = PaddingValues(vertical = Dimens.ItemGap),
+        verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
     ) {
         items(items = users, key = { it.id }) { user ->
-            CompactUserRow(user)
+            CompactUserRow(user, strings, isEnglish)
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CompactUserRow(user: AdminUser) {
-    // Layout vertical: nombre / (email + rol en fila)
+private fun CompactUserRow(
+    user: AdminUser,
+    strings: AppStrings,
+    isEnglish: Boolean
+) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
-            .semantics { contentDescription = userCardDescription(user) },
-        shape = RoundedCornerShape(12.dp),
+            .merged(
+                description = userCardDescription(user, strings, isEnglish),
+                role = null
+            ),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(
+        border = BorderStroke(
             width = 1.dp,
             color = MaterialTheme.colorScheme.outlineVariant
         )
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(Dimens.CardGap),
+            verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(Dimens.CardGap)
             ) {
-                UserAvatar(initials = user.initials, role = user.role, size = 36.dp)
+                UserAvatar(
+                    initials = user.initials,
+                    role = user.role,
+                    size = Dimens.AvatarMedium
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = user.fullName,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = user.email,
@@ -106,17 +142,28 @@ private fun CompactUserRow(user: AdminUser) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                RoleBadge(role = user.role, compact = true)
+            }
+
+            // FlowRow para evitar recorte al 200% de tamaño de fuente (Item 18)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Dimens.ItemGap),
+                verticalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
+            ) {
+                RoleBadge(role = user.role, strings = strings, compact = true)
+                ActiveIndicator(isActive = user.isActive, isEnglish = isEnglish)
             }
         }
     }
 }
 
 @Composable
-private fun MediumUsersTable(users: List<AdminUser>) {
-    // Layout de filas con 3 segmentos: avatar+name, email, role
+private fun MediumUsersTable(
+    users: List<AdminUser>,
+    strings: AppStrings,
+    isEnglish: Boolean
+) {
     Column(modifier = Modifier.fillMaxSize()) {
-        // Header
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
@@ -125,157 +172,211 @@ private fun MediumUsersTable(users: List<AdminUser>) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = Dimens.HorizontalPadding, vertical = Dimens.CardGap),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TableHeaderCell("Usuario", modifier = Modifier.weight(2f))
-                TableHeaderCell("Correo", modifier = Modifier.weight(2f))
-                TableHeaderCell("Rol", modifier = Modifier.weight(1f), textAlign = TextAlign.End)
-            }
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(vertical = 4.dp)
-        ) {
-            items(items = users, key = { it.id }) { user ->
-                MediumUserRow(user)
-            }
-        }
-    }
-}
-
-@Composable
-private fun MediumUserRow(user: AdminUser) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .semantics { contentDescription = userCardDescription(user) },
-        color = MaterialTheme.colorScheme.surface
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                modifier = Modifier.weight(2f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                UserAvatar(initials = user.initials, role = user.role, size = 36.dp)
-                Text(
-                    text = user.fullName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
+                TableHeaderCell(
+                    text = if (isEnglish) "User" else "Usuario",
+                    modifier = Modifier.weight(2f)
+                )
+                TableHeaderCell(
+                    text = strings.emailLabel,
+                    modifier = Modifier.weight(2f)
+                )
+                TableHeaderCell(
+                    text = strings.occupationLabel,
+                    modifier = Modifier.weight(1.2f),
+                    textAlign = TextAlign.End
                 )
             }
-            Text(
-                text = user.email,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(2f)
-            )
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.End
-            ) {
-                RoleBadge(role = user.role)
-            }
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-    }
-}
-
-@Composable
-private fun ExpandedUsersTable(users: List<AdminUser>) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TableHeaderCell("Nombre y apellido", modifier = Modifier.weight(2.5f))
-                TableHeaderCell("Correo electronico", modifier = Modifier.weight(2.5f))
-                TableHeaderCell("Rol", modifier = Modifier.weight(1f))
-                TableHeaderCell("Activo", modifier = Modifier.weight(0.8f), textAlign = TextAlign.End)
-            }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(vertical = 4.dp)
+            contentPadding = PaddingValues(vertical = Dimens.MicroGap)
         ) {
             items(items = users, key = { it.id }) { user ->
-                ExpandedUserRow(user)
+                MediumUserRow(user, strings, isEnglish)
             }
         }
     }
 }
 
 @Composable
-private fun ExpandedUserRow(user: AdminUser) {
+private fun MediumUserRow(
+    user: AdminUser,
+    strings: AppStrings,
+    isEnglish: Boolean
+) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
-            .semantics { contentDescription = userCardDescription(user) },
+            .merged(
+                description = userCardDescription(user, strings, isEnglish),
+                role = null
+            ),
         color = MaterialTheme.colorScheme.surface
     ) {
-        // T11: FlowRow — con fuente al 200% las celdas de la tabla se
-        // reorganizan en varias lineas en vez de desbordarse
-        // (WCAG 1.4.4 Resize Text / 1.4.10 Reflow)
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            maxItemsInEachRow = 4
-        ) {
+        Column {
             Row(
-                modifier = Modifier.weight(2.5f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Dimens.HorizontalPadding, vertical = Dimens.CardGap),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                UserAvatar(initials = user.initials, role = user.role, size = 40.dp)
-                Column {
+                Row(
+                    modifier = Modifier.weight(2f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.CardGap)
+                ) {
+                    UserAvatar(
+                        initials = user.initials,
+                        role = user.role,
+                        size = Dimens.AvatarMedium
+                    )
                     Text(
                         text = user.fullName,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "@" + user.email.substringBefore("@"),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
+                Text(
+                    text = user.email,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(2f)
+                )
+                Row(
+                    modifier = Modifier.weight(1.2f),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    RoleBadge(role = user.role, strings = strings)
+                }
             }
-            Text(
-                text = user.email,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(2.5f)
-            )
-            Box(modifier = Modifier.weight(1f)) {
-                RoleBadge(role = user.role)
-            }
-            Box(
-                modifier = Modifier.weight(0.8f),
-                contentAlignment = Alignment.CenterEnd
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        }
+    }
+}
+
+@Composable
+private fun ExpandedUsersTable(
+    users: List<AdminUser>,
+    strings: AppStrings,
+    isEnglish: Boolean
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Dimens.ScreenPadding, vertical = Dimens.CardGap),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                ActiveIndicator(isActive = user.isActive)
+                TableHeaderCell(
+                    text = strings.fullNameLabel,
+                    modifier = Modifier.weight(2.4f)
+                )
+                TableHeaderCell(
+                    text = strings.emailLabel,
+                    modifier = Modifier.weight(2.2f)
+                )
+                TableHeaderCell(
+                    text = strings.occupationLabel,
+                    modifier = Modifier.weight(1.2f)
+                )
+                TableHeaderCell(
+                    text = if (isEnglish) "Status" else "Estado",
+                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.End
+                )
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(vertical = Dimens.MicroGap)
+        ) {
+            items(items = users, key = { it.id }) { user ->
+                ExpandedUserRow(user, strings, isEnglish)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ExpandedUserRow(
+    user: AdminUser,
+    strings: AppStrings,
+    isEnglish: Boolean
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .merged(
+                description = userCardDescription(user, strings, isEnglish),
+                role = null
+            ),
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Column {
+            // FlowRow: al 200% de fuente las celdas fluyen en múltiples líneas (WCAG 1.4.10)
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Dimens.ScreenPadding, vertical = Dimens.CardGap),
+                verticalArrangement = Arrangement.spacedBy(Dimens.CardGap),
+                maxItemsInEachRow = 4
+            ) {
+                Row(
+                    modifier = Modifier.weight(2.4f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.CardGap)
+                ) {
+                    UserAvatar(
+                        initials = user.initials,
+                        role = user.role,
+                        size = Dimens.AvatarMedium
+                    )
+                    Column {
+                        Text(
+                            text = user.fullName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "@" + user.email.substringBefore("@"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Text(
+                    text = user.email,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(2.2f)
+                )
+                Box(modifier = Modifier.weight(1.2f)) {
+                    RoleBadge(role = user.role, strings = strings)
+                }
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    ActiveIndicator(isActive = user.isActive, isEnglish = isEnglish)
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        }
     }
 }
 
@@ -296,76 +397,175 @@ private fun TableHeaderCell(
 }
 
 @Composable
-private fun UserAvatar(initials: String, role: UserRole, size: Dp = 36.dp) {
+private fun UserAvatar(
+    initials: String,
+    role: UserRole,
+    size: Dp = Dimens.AvatarMedium
+) {
+    val style = roleVisualStyle(role)
+    Box(modifier = Modifier.size(size)) {
+        Surface(
+            shape = CircleShape,
+            color = style.containerColor,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = initials,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = style.contentColor
+                )
+            }
+        }
+        // Distintivo de ícono semántico de rol en esquina inferior (Item 19)
+        Surface(
+            shape = CircleShape,
+            color = style.accentColor,
+            contentColor = style.onAccentColor,
+            modifier = Modifier
+                .size(18.dp)
+                .align(Alignment.BottomEnd)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = style.icon,
+                    contentDescription = null,
+                    tint = style.onAccentColor,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoleBadge(
+    role: UserRole,
+    strings: AppStrings,
+    compact: Boolean = false
+) {
+    val style = roleVisualStyle(role)
+    val label = when (role) {
+        UserRole.ADMIN -> if (compact) role.shortLabel else strings.roleAdmin
+        UserRole.TECHNICIAN -> strings.roleTechnician
+        UserRole.CLIENT -> strings.roleClient
+    }
+
     Surface(
-        shape = CircleShape,
-        color = if (role == UserRole.ADMIN)
-            MaterialTheme.colorScheme.primaryContainer
-        else
-            MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.size(size)
+        shape = MaterialTheme.shapes.small,
+        color = style.containerColor,
+        contentColor = style.contentColor
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (compact) Dimens.ItemGap else Dimens.CardGap,
+                vertical = Dimens.MicroGap
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
+        ) {
+            Icon(
+                imageVector = style.icon,
+                contentDescription = null,
+                tint = style.contentColor,
+                modifier = Modifier.size(if (compact) 14.dp else 16.dp)
+            )
             Text(
-                text = initials,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = if (role == UserRole.ADMIN)
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                else
-                    MaterialTheme.colorScheme.onSurface
+                text = label,
+                style = if (compact) {
+                    MaterialTheme.typography.labelSmall
+                } else {
+                    MaterialTheme.typography.labelMedium
+                },
+                fontWeight = if (role == UserRole.ADMIN) FontWeight.Bold else FontWeight.Medium,
+                color = style.contentColor
             )
         }
     }
 }
 
 @Composable
-private fun RoleBadge(role: UserRole, compact: Boolean = false) {
-    val isAdmin = role == UserRole.ADMIN
-    val bg = if (isAdmin)
-        MaterialTheme.colorScheme.primaryContainer
-    else
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    val fg = if (isAdmin)
-        MaterialTheme.colorScheme.onPrimaryContainer
-    else
-        MaterialTheme.colorScheme.onSurfaceVariant
-
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = bg,
-        contentColor = fg
-    ) {
-        Text(
-            text = role.shortLabel,
-            style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
-            fontWeight = if (isAdmin) FontWeight.Bold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 4.dp else 6.dp)
-        )
+private fun ActiveIndicator(
+    isActive: Boolean,
+    isEnglish: Boolean
+) {
+    val icon = if (isActive) Icons.Filled.CheckCircle else Icons.Filled.Cancel
+    val tint = if (isActive) MaterialTheme.successColor else MaterialTheme.colorScheme.error
+    val label = when {
+        isActive && isEnglish -> "Active"
+        isActive -> "Activo"
+        isEnglish -> "Inactive"
+        else -> "Inactivo"
     }
-}
 
-@Composable
-private fun ActiveIndicator(isActive: Boolean) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
     ) {
-        Box(
-            modifier = Modifier
-                .size(10.dp)
-                .background(
-                    color = if (isActive) MaterialTheme.successColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                    shape = CircleShape
-                )
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(16.dp)
         )
         Text(
-            text = if (isActive) "Activo" else "Inactivo",
+            text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            fontWeight = FontWeight.Medium,
+            color = tint
         )
     }
 }
 
-private fun userCardDescription(user: AdminUser): String =
-    "${user.fullName}, ${user.email}, rol ${user.role.displayName}"
+private data class RoleVisualStyle(
+    val icon: ImageVector,
+    val containerColor: Color,
+    val contentColor: Color,
+    val accentColor: Color,
+    val onAccentColor: Color
+)
+
+@Composable
+private fun roleVisualStyle(role: UserRole): RoleVisualStyle = when (role) {
+    UserRole.ADMIN -> RoleVisualStyle(
+        icon = Icons.Filled.AdminPanelSettings,
+        containerColor = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        accentColor = MaterialTheme.colorScheme.primary,
+        onAccentColor = MaterialTheme.colorScheme.onPrimary
+    )
+    UserRole.TECHNICIAN -> RoleVisualStyle(
+        icon = Icons.Filled.Build,
+        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        accentColor = MaterialTheme.colorScheme.secondary,
+        onAccentColor = MaterialTheme.colorScheme.onSecondary
+    )
+    UserRole.CLIENT -> RoleVisualStyle(
+        icon = Icons.Filled.Person,
+        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        accentColor = MaterialTheme.colorScheme.tertiary,
+        onAccentColor = MaterialTheme.colorScheme.onTertiary
+    )
+}
+
+private fun userCardDescription(
+    user: AdminUser,
+    strings: AppStrings,
+    isEnglish: Boolean
+): String {
+    val roleLabel = when (user.role) {
+        UserRole.ADMIN -> strings.roleAdmin
+        UserRole.TECHNICIAN -> strings.roleTechnician
+        UserRole.CLIENT -> strings.roleClient
+    }
+    val statusLabel = when {
+        user.isActive && isEnglish -> "Active"
+        user.isActive -> "Activo"
+        isEnglish -> "Inactive"
+        else -> "Inactivo"
+    }
+    return "${user.fullName}, ${user.email}, $roleLabel, $statusLabel"
+}
