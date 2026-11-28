@@ -41,10 +41,10 @@ class AddProductViewModel @Inject constructor(
     private val _effects = MutableSharedFlow<AddProductEffect>(extraBufferCapacity = 1)
     val effects: SharedFlow<AddProductEffect> = _effects.asSharedFlow()
 
-    fun onNameChange(v: String) = _uiState.update { it.copy(name = v) }
+    fun onNameChange(v: String) = _uiState.update { it.copy(name = v, nameError = null) }
     fun onModelChange(v: String) = _uiState.update { it.copy(modelOrBarcode = v) }
-    fun onQuantityChange(v: String) = _uiState.update { it.copy(quantity = v) }
-    fun onPriceChange(v: String) = _uiState.update { it.copy(unitPrice = v) }
+    fun onQuantityChange(v: String) = _uiState.update { it.copy(quantity = v, quantityError = null) }
+    fun onPriceChange(v: String) = _uiState.update { it.copy(unitPrice = v, priceError = null) }
 
     fun onBarcodeScanned(barcode: String) = _uiState.update { it.copy(modelOrBarcode = barcode) }
 

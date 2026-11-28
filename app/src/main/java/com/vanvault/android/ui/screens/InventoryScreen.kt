@@ -1,93 +1,168 @@
 package com.vanvault.android.ui.screens
 
-import androidx.compose.animation.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.*
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vanvault.android.domain.model.Product
 import com.vanvault.android.domain.model.StockStatus
-import com.vanvault.android.ui.components.SkeletonProductList
+import com.vanvault.android.domain.model.UserRole
 import com.vanvault.android.ui.components.ConfirmActionDialog
-import com.vanvault.android.ui.components.SkeletonProductList
-import com.vanvault.android.ui.components.DeleteProductPickerDialog
-import com.vanvault.android.ui.components.SkeletonProductList
 import com.vanvault.android.ui.components.EmptyState
-import com.vanvault.android.ui.components.SkeletonProductList
 import com.vanvault.android.ui.components.NavItem
-import com.vanvault.android.ui.components.SkeletonProductList
 import com.vanvault.android.ui.components.OfflineBanner
+import com.vanvault.android.ui.components.RoleGate
 import com.vanvault.android.ui.components.SkeletonProductList
 import com.vanvault.android.ui.components.VanVaultBottomNavBar
+import com.vanvault.android.ui.i18n.AppStrings
+import com.vanvault.android.ui.i18n.LocalAppStrings
+import com.vanvault.android.ui.theme.Dimens
+import com.vanvault.android.ui.theme.onSuccessColor
+import com.vanvault.android.ui.theme.onSuccessContainerColor
+import com.vanvault.android.ui.theme.onWarningColor
+import com.vanvault.android.ui.theme.onWarningContainerColor
+import com.vanvault.android.ui.theme.successColor
+import com.vanvault.android.ui.theme.successContainerColor
+import com.vanvault.android.ui.theme.warningColor
+import com.vanvault.android.ui.theme.warningContainerColor
 import com.vanvault.android.ui.util.A11y.merged
 import com.vanvault.android.ui.util.rememberIsOnline
 import com.vanvault.android.ui.viewmodel.InventoryEffect
 import com.vanvault.android.ui.viewmodel.InventoryViewModel
 import com.vanvault.android.ui.viewmodel.StockFilter
-import kotlinx.coroutines.launch
 
 /**
- * Pantalla de Inventario refactorizada.
+ * Pantalla de Inventario (Material Design 3 + RBAC + WCAG 2.2 AA).
  *
- * **Cambios T02**: NO se importa el ServiceLocator ni se construye el
- * ViewModel manualmente. `hiltViewModel()` resuelve todas las dependencias.
+ * - Control de acceso basado en rol vía [RoleGate] (solo ADMIN y TECHNICIAN
+ *   ven el FAB de gestión y pueden editar o eliminar productos).
+ * - Filtros de stock con [FilterChip] nativo de M3 e íconos semánticos (Ítem 19).
+ * - Tarjetas de producto con icono + texto + color semántico (independencia del color)
+ *   y soporte para long-press -> [ConfirmActionDialog] -> Snackbar Undo (Ítem 13).
+ * - Layout adaptable al 200% de fuente con [LazyColumn] y [FlowRow] (Ítem 18).
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun InventoryScreen(
     onNavigate: (NavItem) -> Unit = {},
     onAddProductClick: () -> Unit = {},
     onEditProductClick: () -> Unit = {},
+    onDeleteProductClick: () -> Unit = {},
+    onEditProductById: (String) -> Unit = { onEditProductClick() },
     viewModel: InventoryViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var fabExpanded by remember { mutableStateOf(false) }
+    val strings = LocalAppStrings.current
+    val currentStrings by rememberUpdatedState(strings)
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val searchFocusRequester = remember { FocusRequester() }
 
-    // T07: estado de conexion en tiempo real
+    var fabExpanded by remember { mutableStateOf(false) }
     val isOnline by rememberIsOnline()
 
-    // Estado local para dialog y snackbar (no debe persistir en rotación)
     val snackbarHostState = remember { SnackbarHostState() }
     var productPendingDelete by remember { mutableStateOf<Product?>(null) }
-    var showDeletePicker by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
 
-    // Reaccion a eventos one-shot del VM (Snackbar Undo tras eliminar)
+    LaunchedEffect(state.isSearchActive) {
+        if (state.isSearchActive) {
+            searchFocusRequester.requestFocus()
+        }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
                 is InventoryEffect.Deleted -> {
                     val result = snackbarHostState.showSnackbar(
-                        message = "Producto eliminado",
-                        actionLabel = "Deshacer",
+                        message = "${currentStrings.productDeleted}: ${effect.product.name}",
+                        actionLabel = currentStrings.undo,
                         withDismissAction = true,
-                        duration = androidx.compose.material3.SnackbarDuration.Short
+                        duration = SnackbarDuration.Short
                     )
-                    if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                    if (result == SnackbarResult.ActionPerformed) {
                         viewModel.onRestoreProduct(effect.product)
                     }
                 }
@@ -104,33 +179,67 @@ fun InventoryScreen(
                     title = {
                         TextField(
                             value = state.searchQuery,
-                            onValueChange = { viewModel.onSearchQueryChange(it) },
-                            placeholder = { Text("Buscar producto...") },
+                            onValueChange = viewModel::onSearchQueryChange,
+                            placeholder = {
+                                Text(
+                                    text = strings.searchProductHint,
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                            },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(searchFocusRequester),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = { keyboardController?.hide() }
+                            ),
                             colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent
+                                focusedContainerColor = MaterialTheme.colorScheme.background,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                                focusedIndicatorColor = MaterialTheme.colorScheme.background,
+                                unfocusedIndicatorColor = MaterialTheme.colorScheme.background
                             )
                         )
                     },
                     navigationIcon = {
                         IconButton(
-                            onClick = { viewModel.onSearchActiveChange(false) },
-                            modifier = Modifier.size(48.dp) // WCAG: ≥48dp touch target
+                            onClick = {
+                                keyboardController?.hide()
+                                viewModel.onSearchActiveChange(false)
+                            },
+                            modifier = Modifier.size(Dimens.MinTouchTarget)
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Cerrar búsqueda")
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = strings.back
+                            )
                         }
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+                    actions = {
+                        if (state.searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { viewModel.onSearchQueryChange("") },
+                                modifier = Modifier.size(Dimens.MinTouchTarget)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = strings.close
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                        actionIconContentColor = MaterialTheme.colorScheme.onBackground
+                    )
                 )
             } else {
                 TopAppBar(
                     title = {
                         Text(
-                            "Inventario",
+                            text = strings.inventoryTitle,
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.headlineSmall
                         )
@@ -138,13 +247,18 @@ fun InventoryScreen(
                     actions = {
                         IconButton(
                             onClick = { viewModel.onSearchActiveChange(true) },
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier.size(Dimens.MinTouchTarget)
                         ) {
-                            Icon(Icons.Default.Search, contentDescription = "Buscar productos")
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = strings.search
+                            )
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
+                        containerColor = MaterialTheme.colorScheme.background,
+                        titleContentColor = MaterialTheme.colorScheme.onBackground,
+                        actionIconContentColor = MaterialTheme.colorScheme.onBackground
                     )
                 )
             }
@@ -152,47 +266,65 @@ fun InventoryScreen(
         bottomBar = {
             VanVaultBottomNavBar(
                 currentRoute = NavItem.INVENTORY,
-                onNavigate = onNavigate
+                onNavigate = onNavigate,
+                userRole = state.currentRole
             )
         },
         floatingActionButton = {
-            Column(horizontalAlignment = Alignment.End) {
-                AnimatedVisibility(
-                    visible = fabExpanded,
-                    enter = fadeIn() + slideInVertically(initialOffsetY = { 50 }),
-                    exit = fadeOut() + slideOutVertically(targetOffsetY = { 50 })
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.padding(bottom = 16.dp)
+            RoleGate(
+                allowedRoles = setOf(UserRole.ADMIN, UserRole.TECHNICIAN),
+                currentRole = state.currentRole
+            ) {
+                Column(horizontalAlignment = Alignment.End) {
+                    AnimatedVisibility(
+                        visible = fabExpanded,
+                        enter = fadeIn() + slideInVertically(initialOffsetY = { 50 }),
+                        exit = fadeOut() + slideOutVertically(targetOffsetY = { 50 })
                     ) {
-                        FabOption(text = "Agregar producto", onClick = {
-                            fabExpanded = false
-                            onAddProductClick()
-                        })
-                        FabOption(text = "Editar producto", onClick = {
-                            fabExpanded = false
-                            onEditProductClick()
-                        })
-                        FabOption(text = "Eliminar producto", onClick = {
-                            fabExpanded = false
-                            showDeletePicker = true
-                        })
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(Dimens.CardGap),
+                            modifier = Modifier.padding(bottom = Dimens.FieldGap)
+                        ) {
+                            FabOption(
+                                text = strings.addProduct,
+                                icon = Icons.Filled.Add,
+                                onClick = {
+                                    fabExpanded = false
+                                    onAddProductClick()
+                                }
+                            )
+                            FabOption(
+                                text = strings.editProduct,
+                                icon = Icons.Filled.Edit,
+                                onClick = {
+                                    fabExpanded = false
+                                    onEditProductClick()
+                                }
+                            )
+                            FabOption(
+                                text = strings.deleteProduct,
+                                icon = Icons.Filled.Delete,
+                                onClick = {
+                                    fabExpanded = false
+                                    onDeleteProductClick()
+                                }
+                            )
+                        }
                     }
-                }
 
-                FloatingActionButton(
-                    onClick = { fabExpanded = !fabExpanded },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Icon(
-                        imageVector = if (fabExpanded) Icons.Default.Close else Icons.Default.Add,
-                        contentDescription = "Mostrar más opciones",
-                        modifier = Modifier.size(28.dp)
-                    )
+                    FloatingActionButton(
+                        onClick = { fabExpanded = !fabExpanded },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        shape = MaterialTheme.shapes.large
+                    ) {
+                        Icon(
+                            imageVector = if (fabExpanded) Icons.Filled.Close else Icons.Filled.Add,
+                            contentDescription = if (fabExpanded) strings.close else strings.addProduct,
+                            modifier = Modifier.size(Dimens.IconSize)
+                        )
+                    }
                 }
             }
         }
@@ -202,155 +334,187 @@ fun InventoryScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // T12: LinearProgressIndicator durante operaciones > 1s (busqueda).
-            // Es indeterminado y no interrumpe la interaccion.
             if (state.isSearching && !state.isLoading) {
                 LinearProgressIndicator(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(3.dp),
+                        .height(Dimens.MicroGap),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                 )
             }
 
-            // T11: el contenido fijo (banner + chips) va dentro del LazyColumn
-            // para que tambien scrollee al 200% de fuente.
-            if (state.isLoading || state.isSearching) {
-                // T12: skeleton en vez de spinner — comunica la estructura
-                // final y evita el salto de layout (Item 11)
-                SkeletonProductList(
-                    modifier = Modifier.padding(16.dp),
-                    itemCount = 5
-                )
-            } else if (state.visibleProducts.isEmpty()) {
-                // Diferentes empty states segun el contexto:
-                val isSearchEmpty = state.isSearchActive && state.searchQuery.isNotBlank()
-                when {
-                    isSearchEmpty -> EmptyState(
-                        icon = androidx.compose.material.icons.Icons.Filled.Search,
-                        title = "Sin resultados",
-                        description = "No encontramos productos que coincidan con \"${state.searchQuery}\".",
-                        actionLabel = "Limpiar busqueda",
-                        onAction = { viewModel.onSearchQueryChange("") }
+            when {
+                state.isLoading || state.isSearching -> {
+                    SkeletonProductList(
+                        modifier = Modifier.padding(Dimens.HorizontalPadding),
+                        itemCount = 5
                     )
-                    state.loadTimedOut -> EmptyState(
-                        icon = androidx.compose.material.icons.Icons.Filled.Close,
-                        title = "No se pudo cargar el inventario",
-                        description = "Verifica tu conexion a Internet e intenta de nuevo.",
-                        actionLabel = "Reintentar",
-                        onAction = viewModel::onRefresh
-                    )
-                    state.isEmpty -> EmptyState(
-                        icon = androidx.compose.material.icons.Icons.Filled.Add,
-                        title = "Inventario vacio",
-                        description = "Por favor agregue productos al inventario para comenzar.",
-                        actionLabel = "Agregar producto",
-                        onAction = onAddProductClick
-                    )
-                    else -> Box(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "No hay productos para mostrar",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
-            } else {
-                PullToRefreshBox(
-                    isRefreshing = state.isRefreshing,
-                    onRefresh = { viewModel.onRefresh() },
-                    modifier = Modifier.weight(1f).fillMaxWidth()
-                ) {
+
+                state.allProducts.isEmpty() && !state.isSearchActive -> {
+                    val canManage = state.currentRole.canManageInventory
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(Dimens.HorizontalPadding),
+                        verticalArrangement = Arrangement.spacedBy(Dimens.CardGap)
                     ) {
-                        // T11: banner + chips dentro del LazyColumn para que
-                        // tambien scrolleen al 200% de fuente (WCAG 1.4.10)
-                        item(key = "offline_banner") {
+                        item(key = "empty_offline_banner") {
                             OfflineBanner(
                                 isOnline = isOnline,
-                                modifier = Modifier.padding(bottom = 8.dp),
                                 onRetry = viewModel::onRefresh
                             )
                         }
-                        item(key = "filter_chips") {
-                            // T11: FlowRow en vez de horizontalScroll.
-                            // WCAG 1.4.10 prohibe el scroll BIDIMENSIONAL:
-                            // los chips se reacomodan en varias lineas en vez
-                            // de unscrollear horizontalmente.
-                            FlowRow(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                maxItemsInEachRow = 2
-                            ) {
-                                StockFilterChip(
-                                    filter = StockFilter.AVAILABLE,
-                                    currentFilter = state.filter,
-                                    count = state.countFor(StockStatus.AVAILABLE),
-                                    onClick = { viewModel.onFilterChange(StockFilter.AVAILABLE) }
+                        item(key = "empty_inventory_state") {
+                            if (state.loadTimedOut) {
+                                EmptyState(
+                                    icon = Icons.Filled.Close,
+                                    title = strings.loadErrorTitle,
+                                    description = strings.offlineSubtitle,
+                                    actionLabel = strings.retry,
+                                    onAction = viewModel::onRefresh
                                 )
-                                StockFilterChip(
-                                    filter = StockFilter.LOW_STOCK,
-                                    currentFilter = state.filter,
-                                    count = state.countFor(StockStatus.LOW_STOCK),
-                                    onClick = { viewModel.onFilterChange(StockFilter.LOW_STOCK) }
-                                )
-                                StockFilterChip(
-                                    filter = StockFilter.OUT_OF_STOCK,
-                                    currentFilter = state.filter,
-                                    count = state.countFor(StockStatus.OUT_OF_STOCK),
-                                    onClick = { viewModel.onFilterChange(StockFilter.OUT_OF_STOCK) }
-                                )
-                                StockFilterChip(
-                                    filter = StockFilter.ALL,
-                                    currentFilter = state.filter,
-                                    count = state.allProducts.size,
-                                    onClick = { viewModel.onFilterChange(StockFilter.ALL) }
+                            } else {
+                                EmptyState(
+                                    icon = Icons.Filled.Inventory2,
+                                    title = strings.emptyInventoryTitle,
+                                    description = strings.emptyInventoryDesc,
+                                    actionLabel = if (canManage) strings.addProduct else null,
+                                    onAction = if (canManage) onAddProductClick else null
                                 )
                             }
                         }
-                        items(state.visibleProducts, key = { it.id }) { product ->
-                            val (statusLabel, quantityColor) = statusFor(product)
-                            val formattedPrice = product.unitPrice.toDisplayString()
+                    }
+                }
 
-                            InventoryItemCard(
-                                title = product.name,
-                                subtitle = "SKU: ${product.modelOrBarcode}",
-                                statusLabel = statusLabel,
-                                quantity = "${product.quantity} unidades",
-                                quantityColor = quantityColor,
-                                priceLabel = "PRECIO UNITARIO",
-                                price = formattedPrice,
-                                onClick = { /* TODO: detail */ },
-                                onLongClick = { productPendingDelete = product }
-                            )
-                        }
-                        item {
-                            Spacer(modifier = Modifier.height(100.dp))
+                else -> {
+                    val canManage = state.currentRole.canManageInventory
+                    PullToRefreshBox(
+                        isRefreshing = state.isRefreshing,
+                        onRefresh = { viewModel.onRefresh() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(Dimens.HorizontalPadding),
+                            verticalArrangement = Arrangement.spacedBy(Dimens.CardGap)
+                        ) {
+                            item(key = "offline_banner") {
+                                OfflineBanner(
+                                    isOnline = isOnline,
+                                    modifier = Modifier.padding(bottom = Dimens.MicroGap),
+                                    onRetry = viewModel::onRefresh
+                                )
+                            }
+
+                            if (!state.isSearchActive) {
+                                item(key = "filter_chips") {
+                                    FlowRow(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = Dimens.MicroGap),
+                                        horizontalArrangement = Arrangement.spacedBy(Dimens.ItemGap),
+                                        verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
+                                    ) {
+                                        StockFilterChip(
+                                            filter = StockFilter.AVAILABLE,
+                                            currentFilter = state.filter,
+                                            count = state.countFor(StockStatus.AVAILABLE),
+                                            onClick = { viewModel.onFilterChange(StockFilter.AVAILABLE) }
+                                        )
+                                        StockFilterChip(
+                                            filter = StockFilter.LOW_STOCK,
+                                            currentFilter = state.filter,
+                                            count = state.countFor(StockStatus.LOW_STOCK),
+                                            onClick = { viewModel.onFilterChange(StockFilter.LOW_STOCK) }
+                                        )
+                                        StockFilterChip(
+                                            filter = StockFilter.OUT_OF_STOCK,
+                                            currentFilter = state.filter,
+                                            count = state.countFor(StockStatus.OUT_OF_STOCK),
+                                            onClick = { viewModel.onFilterChange(StockFilter.OUT_OF_STOCK) }
+                                        )
+                                        StockFilterChip(
+                                            filter = StockFilter.ALL,
+                                            currentFilter = state.filter,
+                                            count = state.allProducts.size,
+                                            onClick = { viewModel.onFilterChange(StockFilter.ALL) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (state.visibleProducts.isEmpty()) {
+                                item(key = "empty_filtered") {
+                                    val isSearchEmpty = state.isSearchActive && state.searchQuery.isNotBlank()
+                                    if (isSearchEmpty) {
+                                        EmptyState(
+                                            icon = Icons.Filled.Search,
+                                            title = strings.noResultsTitle,
+                                            description = "\"${state.searchQuery}\"",
+                                            actionLabel = strings.close,
+                                            onAction = { viewModel.onSearchQueryChange("") }
+                                        )
+                                    } else {
+                                        EmptyState(
+                                            icon = Icons.Filled.Inventory2,
+                                            title = strings.noResultsTitle,
+                                            description = strings.emptyInventoryDesc,
+                                            actionLabel = strings.filterAll,
+                                            onAction = { viewModel.onFilterChange(StockFilter.ALL) }
+                                        )
+                                    }
+                                }
+                            } else {
+                                items(state.visibleProducts, key = { it.id }) { product ->
+                                    val statusVisual = statusVisualFor(product, strings)
+                                    val formattedPrice = product.unitPrice.toDisplayString()
+
+                                    InventoryItemCard(
+                                        title = product.name,
+                                        subtitle = "SKU: ${product.modelOrBarcode}",
+                                        statusLabel = statusVisual.label,
+                                        statusIcon = statusVisual.icon,
+                                        quantity = "${product.quantity} ${strings.unitsSuffix}",
+                                        quantityColor = statusVisual.color,
+                                        priceLabel = strings.unitPriceLabel,
+                                        price = formattedPrice,
+                                        canInteract = canManage,
+                                        onClick = {
+                                            if (state.currentRole.canManageInventory) {
+                                                onEditProductById(product.id)
+                                            }
+                                        },
+                                        onLongClick = if (canManage) {
+                                            { productPendingDelete = product }
+                                        } else {
+                                            null
+                                        }
+                                    )
+                                }
+                                item(key = "bottom_spacer") {
+                                    Spacer(modifier = Modifier.height(96.dp))
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Dialog de confirmación antes de eliminar (Nielsen #3)
         val toDelete = productPendingDelete
         if (toDelete != null) {
             ConfirmActionDialog(
                 showDialog = true,
-                title = "¿Eliminar producto?",
-                message = "Esta acción no se puede deshacer fácilmente. " +
-                          "El producto volverá a aparecer si usas 'Deshacer'.",
+                title = strings.confirmDeleteProductTitle,
+                message = strings.confirmDeleteProductMsg,
+                confirmLabel = strings.delete,
+                dismissLabel = strings.cancel,
+                icon = Icons.Filled.Delete,
                 itemName = toDelete.name,
-                confirmLabel = "Eliminar",
+                isDestructive = true,
                 onConfirm = {
                     viewModel.onDeleteWithUndo(toDelete)
                     productPendingDelete = null
@@ -358,69 +522,85 @@ fun InventoryScreen(
                 onDismiss = { productPendingDelete = null }
             )
         }
+    }
+}
 
-        // Selector de producto a eliminar (FAB "Eliminar producto")
-        DeleteProductPickerDialog(
-            showDialog = showDeletePicker,
-            query = state.deleteQuery,
-            candidates = state.deleteCandidates,
-            isSearching = state.isSearchingDeletion,
-            onQueryChange = viewModel::onSearchForDeletion,
-            onProductSelected = { product ->
-                showDeletePicker = false
-                viewModel.onClearDeletionCandidates()
-                productPendingDelete = product
-            },
-            onDismiss = {
-                showDeletePicker = false
-                viewModel.onClearDeletionCandidates()
-            }
+private data class ProductStatusVisual(
+    val label: String,
+    val color: Color,
+    val icon: ImageVector
+)
+
+@Composable
+private fun statusVisualFor(product: Product, strings: AppStrings): ProductStatusVisual =
+    when (product.stockStatus) {
+        StockStatus.AVAILABLE -> ProductStatusVisual(
+            label = strings.statusAvailable,
+            color = MaterialTheme.successColor,
+            icon = Icons.Filled.CheckCircle
+        )
+        StockStatus.LOW_STOCK -> ProductStatusVisual(
+            label = strings.statusLowStock,
+            color = MaterialTheme.warningColor,
+            icon = Icons.Filled.Warning
+        )
+        StockStatus.OUT_OF_STOCK -> ProductStatusVisual(
+            label = strings.statusOutOfStock,
+            color = MaterialTheme.colorScheme.error,
+            icon = Icons.Filled.Cancel
         )
     }
-}
 
 @Composable
-private fun statusFor(product: Product): Pair<String, Color> {
-    val status = product.stockStatus
-    val (label, color) = when (status) {
-        StockStatus.AVAILABLE -> "DISPONIBLE" to MaterialTheme.colorScheme.primary
-        StockStatus.LOW_STOCK -> "INSUFICIENTE" to MaterialTheme.colorScheme.tertiary
-        StockStatus.OUT_OF_STOCK -> "AGOTADO" to MaterialTheme.colorScheme.error
-    }
-    return label to color
-}
-
-@Composable
-fun FabOption(text: String, onClick: () -> Unit) {
+fun FabOption(
+    text: String,
+    onClick: () -> Unit,
+    icon: ImageVector? = null
+) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
         shadowElevation = 4.dp,
         modifier = Modifier
-            .heightIn(min = 48.dp) // WCAG: ≥48dp touch target
+            .heightIn(min = Dimens.MinTouchTarget)
+            .clip(MaterialTheme.shapes.medium)
             .clickable(onClick = onClick)
     ) {
-        Text(
-            text = text,
-            color = MaterialTheme.colorScheme.onPrimary,
-            fontWeight = FontWeight.Medium,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-        )
+        Row(
+            modifier = Modifier.padding(
+                horizontal = Dimens.HorizontalPadding,
+                vertical = Dimens.CardGap
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(Dimens.IconSize)
+                )
+            }
+            Text(
+                text = text,
+                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.labelLarge
+            )
+        }
     }
 }
 
 /**
- * Card de producto — soporta tap y long-press.
- *
- *  - tap normal: edita el producto
- *  - long-press: muestra menú contextual con accion Eliminar
+ * Card de producto — soporta tap (editar) y long-press (eliminar) cuando el rol lo permite.
  *
  * Cumple:
- *  - WCAG 2.5.8: touch target >= 48dp (la card es grande)
- *  - Android Compose: combinedClickable para distinguir tap vs long-press
+ *  - Ítem 15: objetivo táctil >= 48dp
+ *  - Ítem 17: TalkBack anuncia la card completa como una unidad con [merged]
+ *  - Ítem 18: [FlowRow] para reflujo al 200% de tamaño de fuente
+ *  - Ítem 19: color emparejado con ícono semántico ([statusIcon]) y etiqueta ([statusLabel])
  */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun InventoryItemCard(
     title: String,
@@ -430,19 +610,27 @@ fun InventoryItemCard(
     quantityColor: Color,
     priceLabel: String,
     price: String,
+    statusIcon: ImageVector = Icons.Filled.CheckCircle,
+    canInteract: Boolean = true,
     onClick: () -> Unit = {},
     onLongClick: (() -> Unit)? = null
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            // T09: TalkBack anuncia la card completa como una unidad
-            // en vez de leer 5 nodos hijos separados.
+            .heightIn(min = Dimens.MinTouchTarget)
+            .clip(MaterialTheme.shapes.large)
+            .combinedClickable(
+                enabled = canInteract,
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .merged(
-                description = "$title, $subtitle, $statusLabel, $quantity, $price",
-                state = statusLabel
+                description = "$title, $subtitle, $statusLabel, $quantity, $priceLabel $price",
+                state = statusLabel,
+                role = if (canInteract) Role.Button else null
             ),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -450,43 +638,45 @@ fun InventoryItemCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
+                .padding(Dimens.CardPadding)
         ) {
             Text(
                 text = title,
                 fontWeight = FontWeight.SemiBold,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onBackground
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(Dimens.MicroGap))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(16.dp))
-            // T11: FlowRow en vez de Row — al 200% de fuente los bloques
-            // de informacion se apilan verticalmente en vez de encogerse
-            // (WCAG 1.4.4 Resize Text).
+            Spacer(modifier = Modifier.height(Dimens.FieldGap))
             FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .combinedClickable(
-                        onClick = onClick,
-                        onLongClick = onLongClick
-                    ),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                maxItemsInEachRow = 2
+                verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
             ) {
                 Column {
-                    Text(
-                        text = statusLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Normal
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
+                    ) {
+                        Icon(
+                            imageVector = statusIcon,
+                            contentDescription = null,
+                            tint = quantityColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = quantityColor,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(Dimens.MicroGap))
                     Text(
                         text = quantity,
                         color = quantityColor,
@@ -501,10 +691,10 @@ fun InventoryItemCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Normal
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(Dimens.MicroGap))
                     Text(
                         text = price,
-                        color = MaterialTheme.colorScheme.onBackground,
+                        color = MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -515,9 +705,13 @@ fun InventoryItemCard(
 }
 
 /**
- * Chip de filtro de stock — interactivo, con contador y resaltado del seleccionado.
+ * Chip nativo Material 3 [FilterChip] para filtrar stock con ícono semántico y contador.
  *
- * Cumple WCAG 2.5.8 (touch target ≥ 48dp) y Nielsen #1 (visibilidad del estado).
+ * Cumple:
+ *  - Bug 3: reemplaza `Box` manual por componente nativo M3 [FilterChip]
+ *  - Ítem 15: altura mínima >= 48dp ([Dimens.MinTouchTarget])
+ *  - Ítem 17: semántica TalkBack con etiqueta, contador y estado seleccionado
+ *  - Ítem 19: independencia del color (ícono semántico + etiqueta + badge numérico)
  */
 @Composable
 private fun StockFilterChip(
@@ -526,65 +720,123 @@ private fun StockFilterChip(
     count: Int,
     onClick: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val isSelected = filter == currentFilter
-    val backgroundColor = when (filter) {
-        StockFilter.AVAILABLE -> if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                                  else MaterialTheme.colorScheme.surfaceContainerLow
-        StockFilter.LOW_STOCK -> if (isSelected) MaterialTheme.colorScheme.tertiaryContainer
-                                  else MaterialTheme.colorScheme.surfaceContainerLow
-        StockFilter.OUT_OF_STOCK -> if (isSelected) MaterialTheme.colorScheme.errorContainer
-                                    else MaterialTheme.colorScheme.surfaceContainerLow
-        StockFilter.ALL -> if (isSelected) MaterialTheme.colorScheme.secondaryContainer
-                          else MaterialTheme.colorScheme.surfaceContainerLow
-    }
-    val borderColor = when (filter) {
-        StockFilter.AVAILABLE -> MaterialTheme.colorScheme.primary
-        StockFilter.LOW_STOCK -> MaterialTheme.colorScheme.tertiary
-        StockFilter.OUT_OF_STOCK -> MaterialTheme.colorScheme.error
-        StockFilter.ALL -> MaterialTheme.colorScheme.secondary
-    }
-    val textColor = when (filter) {
-        StockFilter.AVAILABLE -> MaterialTheme.colorScheme.onPrimaryContainer
-        StockFilter.LOW_STOCK -> MaterialTheme.colorScheme.onTertiaryContainer
-        StockFilter.OUT_OF_STOCK -> MaterialTheme.colorScheme.onErrorContainer
-        StockFilter.ALL -> MaterialTheme.colorScheme.onSecondaryContainer
+
+    val filterLabel = when (filter) {
+        StockFilter.AVAILABLE -> strings.filterAvailable
+        StockFilter.LOW_STOCK -> strings.filterLowStock
+        StockFilter.OUT_OF_STOCK -> strings.filterOutOfStock
+        StockFilter.ALL -> strings.filterAll
     }
 
-    Box(
-        modifier = Modifier
-            .heightIn(min = 48.dp)
-            .background(color = backgroundColor, shape = RoundedCornerShape(17.dp))
-            .border(width = 1.dp, color = borderColor, shape = RoundedCornerShape(17.dp))
-            .clickable(onClick = onClick)
-            // T09: estado de seleccion anunciado por TalkBack
-            .merged(
-                description = "Filtro ${filter.label}",
-                state = if (isSelected) "Seleccionado" else "No seleccionado"
-            )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = filter.label,
-                color = textColor,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Spacer(Modifier.width(6.dp))
-            Surface(
-                shape = androidx.compose.foundation.shape.CircleShape,
-                color = borderColor.copy(alpha = 0.85f)
+    val leadingIcon = when (filter) {
+        StockFilter.AVAILABLE -> Icons.Filled.CheckCircle
+        StockFilter.LOW_STOCK -> Icons.Filled.Warning
+        StockFilter.OUT_OF_STOCK -> Icons.Filled.Cancel
+        StockFilter.ALL -> Icons.Filled.Apps
+    }
+
+    val accentColor = when (filter) {
+        StockFilter.AVAILABLE -> MaterialTheme.successColor
+        StockFilter.LOW_STOCK -> MaterialTheme.warningColor
+        StockFilter.OUT_OF_STOCK -> MaterialTheme.colorScheme.error
+        StockFilter.ALL -> MaterialTheme.colorScheme.primary
+    }
+
+    val selectedContainerColor = when (filter) {
+        StockFilter.AVAILABLE -> MaterialTheme.successContainerColor
+        StockFilter.LOW_STOCK -> MaterialTheme.warningContainerColor
+        StockFilter.OUT_OF_STOCK -> MaterialTheme.colorScheme.errorContainer
+        StockFilter.ALL -> MaterialTheme.colorScheme.primaryContainer
+    }
+
+    val selectedContentColor = when (filter) {
+        StockFilter.AVAILABLE -> MaterialTheme.onSuccessContainerColor
+        StockFilter.LOW_STOCK -> MaterialTheme.onWarningContainerColor
+        StockFilter.OUT_OF_STOCK -> MaterialTheme.colorScheme.onErrorContainer
+        StockFilter.ALL -> MaterialTheme.colorScheme.onPrimaryContainer
+    }
+
+    val badgeContainerColor = when {
+        !isSelected -> MaterialTheme.colorScheme.surfaceContainerHighest
+        filter == StockFilter.AVAILABLE -> MaterialTheme.successColor
+        filter == StockFilter.LOW_STOCK -> MaterialTheme.warningColor
+        filter == StockFilter.OUT_OF_STOCK -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    val badgeContentColor = when {
+        !isSelected -> MaterialTheme.colorScheme.onSurfaceVariant
+        filter == StockFilter.AVAILABLE -> MaterialTheme.onSuccessColor
+        filter == StockFilter.LOW_STOCK -> MaterialTheme.onWarningColor
+        filter == StockFilter.OUT_OF_STOCK -> MaterialTheme.colorScheme.onError
+        else -> MaterialTheme.colorScheme.onPrimary
+    }
+
+    FilterChip(
+        selected = isSelected,
+        onClick = onClick,
+        label = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
             ) {
                 Text(
-                    text = "$count",
-                    color = MaterialTheme.colorScheme.surface,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    text = filterLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                Surface(
+                    shape = CircleShape,
+                    color = badgeContainerColor
+                ) {
+                    Text(
+                        text = "$count",
+                        color = badgeContentColor,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(
+                            horizontal = Dimens.ItemGap,
+                            vertical = Dimens.MicroGap
+                        )
+                    )
+                }
             }
-        }
-    }
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                modifier = Modifier.size(FilterChipDefaults.IconSize)
+            )
+        },
+        modifier = Modifier
+            .heightIn(min = Dimens.MinTouchTarget)
+            .semantics {
+                contentDescription = "$filterLabel, $count"
+                if (isSelected) {
+                    stateDescription = strings.selected
+                }
+            },
+        shape = MaterialTheme.shapes.small,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            iconColor = accentColor,
+            selectedContainerColor = selectedContainerColor,
+            selectedLabelColor = selectedContentColor,
+            selectedLeadingIconColor = selectedContentColor
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = isSelected,
+            borderColor = MaterialTheme.colorScheme.outlineVariant,
+            selectedBorderColor = accentColor,
+            borderWidth = 1.dp,
+            selectedBorderWidth = 1.dp
+        )
+    )
 }
-

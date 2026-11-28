@@ -4,17 +4,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.vanvault.android.domain.model.Product
 import com.vanvault.android.domain.model.StockStatus
+import com.vanvault.android.domain.model.UserRole
 import com.vanvault.android.domain.repository.ProductSearchResult
 import com.vanvault.android.domain.usecase.AddProductUseCase
 import com.vanvault.android.domain.usecase.DeleteProductUseCase
 import com.vanvault.android.domain.usecase.ObserveInventoryUseCase
+import com.vanvault.android.domain.usecase.ObserveUserProfileUseCase
 import com.vanvault.android.domain.usecase.SearchProductsUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -22,14 +21,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 /**
@@ -50,7 +48,8 @@ class InventoryViewModel @Inject constructor(
     private val observeInventory: ObserveInventoryUseCase,
     private val searchProducts: SearchProductsUseCase,
     private val addProduct: AddProductUseCase,
-    private val deleteProduct: DeleteProductUseCase
+    private val deleteProduct: DeleteProductUseCase,
+    private val observeUserProfile: ObserveUserProfileUseCase
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(InventoryUiState())
@@ -63,29 +62,64 @@ class InventoryViewModel @Inject constructor(
     private val _effects = MutableSharedFlow<InventoryEffect>(extraBufferCapacity = 4)
     val effects: SharedFlow<InventoryEffect> = _effects.asSharedFlow()
 
-    // Lista maestra observada de Firebase (SSOT) CON TIMEOUT DE 3s
-    // Pragmatic Tip: si Firebase tarda mas de 3s (red lenta, RTDB
-    // sobrecargado), emitimos lista vacia para que la UI no se quede
-    // colgada en loading infinito.
-    val inventory: StateFlow<List<Product>> = observeInventory()
-        .mapWithTimeout<List<Product>>(timeoutMs = 3_000, fallback = emptyList())
+    // Lista maestra observada desde el SSOT de uiState (mantiene compatibilidad con AvailableScreen).
+    val inventory: StateFlow<List<Product>> = _uiState
+        .map { it.allProducts }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private var searchJob: Job? = null
+    private var inventoryJob: Job? = null
+    private var initialLoadTimeoutJob: Job? = null
 
     init {
-        inventory
-            .onEach { products ->
+        observeInventoryStream()
+
+        observeUserProfile()
+            .catch { /* Mantener rol por defecto (CLIENT) si falla el stream */ }
+            .onEach { profile ->
                 _uiState.update { state ->
-                    val isFirstLoad = state.isLoading && state.allProducts.isEmpty()
-                    val updates = if (!state.isSearchActive) {
-                        state.copy(
-                            allProducts = products,
-                            isLoading = false,    // siempre false despues de la primera emision
-                            loadTimedOut = products.isEmpty() && isFirstLoad  // si timeout = empty
-                        )
-                    } else state
-                    updates
+                    state.copy(currentRole = profile?.role ?: UserRole.CLIENT)
+                }
+            }
+            .launchIn(viewModelScope)
+    }
+
+    /**
+     * Observa el inventario en tiempo real con un temporizador de 3s solo para la
+     * primera emisión real de Firebase (evita el falso `loadTimedOut` en el frame 0).
+     */
+    private fun observeInventoryStream() {
+        inventoryJob?.cancel()
+        initialLoadTimeoutJob?.cancel()
+
+        var hasReceivedFirstEmission = false
+        initialLoadTimeoutJob = viewModelScope.launch {
+            delay(INITIAL_LOAD_TIMEOUT_MS)
+            if (!hasReceivedFirstEmission) {
+                _uiState.update { state ->
+                    if (state.isLoading) {
+                        state.copy(isLoading = false, loadTimedOut = true)
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+
+        inventoryJob = observeInventory()
+            .catch {
+                initialLoadTimeoutJob?.cancel()
+                _uiState.update { s -> s.copy(isLoading = false, loadTimedOut = true) }
+            }
+            .onEach { products ->
+                hasReceivedFirstEmission = true
+                initialLoadTimeoutJob?.cancel()
+                _uiState.update { state ->
+                    state.copy(
+                        allProducts = products,
+                        isLoading = false,
+                        loadTimedOut = false
+                    )
                 }
             }
             .launchIn(viewModelScope)
@@ -106,7 +140,7 @@ class InventoryViewModel @Inject constructor(
             return
         }
         searchJob = viewModelScope.launch {
-            kotlinx.coroutines.delay(300)
+            delay(300)
             _uiState.update { it.copy(isSearching = true) }
             when (val res = searchProducts(query)) {
                 is ProductSearchResult.Success ->
@@ -120,9 +154,15 @@ class InventoryViewModel @Inject constructor(
     }
 
     fun onRefresh() {
+        val shouldRestartStream = _uiState.value.loadTimedOut || inventoryJob?.isActive != true
+        if (shouldRestartStream) {
+            _uiState.update { it.copy(isLoading = true, loadTimedOut = false) }
+            observeInventoryStream()
+            return
+        }
         _uiState.update { it.copy(isRefreshing = true) }
         viewModelScope.launch {
-            kotlinx.coroutines.delay(500)
+            delay(500)
             _uiState.update { it.copy(isRefreshing = false) }
         }
     }
@@ -130,17 +170,17 @@ class InventoryViewModel @Inject constructor(
     /**
      * Elimina un producto con posibilidad de Undo vía Snackbar.
      *
-     * - Emite `Deleted(product)` para que la UI muestre un Snackbar.
-     * - El timeout del Snackbar (default 4s) decide si el delete persiste.
-     *
-     * Nota: PRAGMA "Tracer Bullets" — emitimos primero el evento y luego
-     * esperamos el resultado. Si el snackbar se cierra sin undo, el delete
-     * ya está hecho. Si undo se pulsa, restauramos vía `onRestoreProduct`.
+     * - Emite `Deleted(product)` tras confirmar la eliminación para que la UI muestre un Snackbar.
+     * - Si el usuario pulsa "Deshacer", restauramos vía [onRestoreProduct].
      */
     fun onDeleteWithUndo(product: Product) {
         viewModelScope.launch {
-            deleteProduct(product.id)
-            _effects.tryEmit(InventoryEffect.Deleted(product))
+            when (val outcome = deleteProduct(product.id)) {
+                is DeleteProductUseCase.DeleteOutcome.Deleted ->
+                    _effects.tryEmit(InventoryEffect.Deleted(outcome.product))
+                is DeleteProductUseCase.DeleteOutcome.NotFound,
+                is DeleteProductUseCase.DeleteOutcome.Failure -> Unit
+            }
         }
     }
 
@@ -170,7 +210,7 @@ class InventoryViewModel @Inject constructor(
     fun onSearchForDeletion(query: String) {
         _uiState.update { it.copy(deleteQuery = query, isSearchingDeletion = true) }
         viewModelScope.launch {
-            kotlinx.coroutines.delay(300)
+            delay(300)
             val result = searchProducts(query)
             _uiState.update { state ->
                 state.copy(
@@ -186,6 +226,10 @@ class InventoryViewModel @Inject constructor(
 
     fun onClearDeletionCandidates() {
         _uiState.update { it.copy(deleteCandidates = emptyList(), deleteQuery = "") }
+    }
+
+    companion object {
+        private const val INITIAL_LOAD_TIMEOUT_MS = 3_000L
     }
 }
 
@@ -212,6 +256,8 @@ data class InventoryUiState(
     val isSearching: Boolean = false,
     val isRefreshing: Boolean = false,
     val filter: StockFilter = StockFilter.ALL,
+    /** Rol actual del usuario observado reactivamente (principio de mínimo privilegio). */
+    val currentRole: UserRole = UserRole.CLIENT,
     /** True si el fetch inicial de inventario tardo mas de 3s o fallo. */
     val loadTimedOut: Boolean = false,
     // --- Selector de eliminacion (FAB "Eliminar producto") ---
@@ -247,35 +293,6 @@ data class InventoryUiState(
     fun countFor(s: StockStatus): Int = allProducts.count { it.stockStatus == s }
 
     fun stockOf(product: Product): StockStatus = product.stockStatus
-}
-
-/**
- * Extiende un Flow con un timeout para la PRIMERA emision.
- *
- * Comportamiento:
- *  - Si el upstream emite el primer valor dentro de [timeoutMs] ms: lo
- *    pasa tal cual. Despues propaga todos los valores del upstream.
- *  - Si pasan [timeoutMs] ms sin emision: emite [fallback] UNA vez,
- *    y luego sigue propagando lo que el upstream emita (puede que
- *    llegue despues).
- *
- * Implementacion: usa [withTimeoutOrNull] que es la primitiva estandar
- * de kotlinx.coroutines para este patron. Evita el anti-patron de llamar
- * `emit` desde un `launch` interno (que viola el contrato de Flow y causa
- * `IllegalStateException: Flow invariant violated` -> app crash).
- */
-private fun <T> Flow<T>.mapWithTimeout(timeoutMs: Long = 3_000, fallback: T): Flow<T> = flow<T> {
-    val upstream = this@mapWithTimeout
-    val first = withTimeoutOrNull<T?>(timeoutMs) { upstream.first() }
-    if (first != null) {
-        // Upstream respondio a tiempo: primer valor + resto
-        emit(first)
-        upstream.collect { emit(it) }
-    } else {
-        // Upstream no respondio: emitir fallback y seguir escuchando
-        emit(fallback)
-        upstream.collect { emit(it) }
-    }
 }
 
 /**
