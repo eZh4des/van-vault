@@ -1,0 +1,1110 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VanVault · Mapa de Seguimiento</title>
+
+  <!-- Leaflet 1.9.4 & Leaflet Routing Machine 3.2.12 -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css"
+    crossorigin=""
+  />
+
+  <style>
+    :root {
+      --vv-primary: #DC2626;
+      --vv-primary-dark: #B91C1C;
+      --vv-tech: #1D4ED8;
+      --vv-tech-ring: rgba(29, 78, 216, 0.28);
+      --vv-surface: #FFFFFF;
+      --vv-surface-alt: #F4F5F7;
+      --vv-on-surface: #111827;
+      --vv-on-surface-muted: #4B5563;
+      --vv-border: #D1D5DB;
+      --vv-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+      --vv-focus: #DC2626;
+    }
+
+    html.dark-mode {
+      --vv-surface: #1E232A;
+      --vv-surface-alt: #12151A;
+      --vv-on-surface: #F3F4F6;
+      --vv-on-surface-muted: #D1D5DB;
+      --vv-border: #374151;
+      --vv-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+      --vv-focus: #F87171;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      width: 100vw;
+      height: 100vh;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background-color: var(--vv-surface-alt);
+      color: var(--vv-on-surface);
+      font-family: 'Roboto', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    #map {
+      width: 100vw;
+      height: 100vh;
+      background-color: var(--vv-surface-alt);
+      z-index: 1;
+    }
+
+    /* Dark theme filter applied strictly to map tiles so markers & route retain true color */
+    html.dark-mode .leaflet-tile-pane {
+      filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%) saturate(85%);
+    }
+
+    /* Hide Leaflet Routing Machine itinerary panel; Android Compose renders native M3 cards */
+    .leaflet-routing-container {
+      display: none !important;
+    }
+
+    /* Accessible 48x48dp zoom controls (WCAG 2.2 Item 15 & Item 19 single-tap zoom alternative) */
+    .leaflet-control-zoom {
+      border: none !important;
+      box-shadow: none !important;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin: 12px !important;
+    }
+
+    .leaflet-control-zoom a {
+      width: 48px !important;
+      height: 48px !important;
+      line-height: 46px !important;
+      font-size: 24px !important;
+      font-weight: 700 !important;
+      border-radius: 12px !important;
+      background-color: var(--vv-surface) !important;
+      color: var(--vv-on-surface) !important;
+      border: 1.5px solid var(--vv-border) !important;
+      box-shadow: var(--vv-shadow) !important;
+      display: flex !important;
+      align-items: center;
+      justify-content: center;
+      text-decoration: none;
+      transition: transform 0.12s ease, background-color 0.15s ease;
+    }
+
+    .leaflet-control-zoom a:active {
+      transform: scale(0.95);
+    }
+
+    .leaflet-control-zoom a:focus-visible {
+      outline: 3px solid var(--vv-focus);
+      outline-offset: 2px;
+    }
+
+    .leaflet-control-attribution {
+      background-color: var(--vv-surface) !important;
+      color: var(--vv-on-surface-muted) !important;
+      opacity: 0.92;
+      font-size: 11px !important;
+      padding: 2px 6px !important;
+      border-top-left-radius: 6px;
+    }
+
+    .leaflet-control-attribution a {
+      color: var(--vv-on-surface) !important;
+    }
+
+    /* High-contrast M3 popups */
+    .leaflet-popup-content-wrapper,
+    .leaflet-popup-tip {
+      background-color: var(--vv-surface) !important;
+      color: var(--vv-on-surface) !important;
+      border: 1px solid var(--vv-border);
+      box-shadow: var(--vv-shadow);
+    }
+
+    .leaflet-popup-content {
+      margin: 10px 14px;
+      font-size: 13px;
+      line-height: 1.4;
+    }
+
+    .vv-popup-role {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      margin-bottom: 4px;
+    }
+
+    .vv-popup-role--client {
+      background-color: #FEE2E2;
+      color: #991B1B;
+    }
+
+    .vv-popup-role--tech {
+      background-color: #DBEAFE;
+      color: #1E40AF;
+    }
+
+    html.dark-mode .vv-popup-role--client {
+      background-color: #7F1D1D;
+      color: #FEE2E2;
+    }
+
+    html.dark-mode .vv-popup-role--tech {
+      background-color: #1E3A8A;
+      color: #DBEAFE;
+    }
+
+    .vv-popup-title {
+      font-weight: 700;
+      font-size: 14px;
+      color: var(--vv-on-surface);
+      display: block;
+    }
+
+    /* Custom DivIcon marker wrapper */
+    .vv-marker-icon {
+      background: transparent !important;
+      border: none !important;
+    }
+
+    .vv-marker-root {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      pointer-events: auto;
+    }
+
+    /* Client Marker: Distinct teardrop pin + Home icon + label badge (WCAG Item 19) */
+    .vv-pin-client {
+      width: 40px;
+      height: 48px;
+      filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.35));
+    }
+
+    /* Technician Marker: Distinct circular badge + live radar ring + Van/Wrench icon (WCAG Item 19) */
+    .vv-pin-tech-wrap {
+      position: relative;
+      width: 44px;
+      height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .vv-pin-tech-pulse {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      background-color: var(--vv-tech-ring);
+      animation: vv-pulse 2s cubic-bezier(0.2, 0, 0, 1) infinite;
+    }
+
+    .vv-pin-tech-badge {
+      position: relative;
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      background-color: var(--vv-tech);
+      border: 3px solid #FFFFFF;
+      box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 2;
+    }
+
+    .vv-marker-label {
+      margin-top: 2px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1.25;
+      white-space: nowrap;
+      max-width: 140px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      background-color: var(--vv-surface);
+      color: var(--vv-on-surface);
+      border: 1.5px solid var(--vv-border);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+    }
+
+    .vv-marker-label--client {
+      border-color: var(--vv-primary);
+    }
+
+    .vv-marker-label--tech {
+      border-color: var(--vv-tech);
+    }
+
+    @keyframes vv-pulse {
+      0% {
+        transform: scale(0.85);
+        opacity: 0.9;
+      }
+      70% {
+        transform: scale(1.65);
+        opacity: 0;
+      }
+      100% {
+        transform: scale(1.65);
+        opacity: 0;
+      }
+    }
+
+    /* Offline / tile-error resilient banner (WCAG Item 12 & Item 19) */
+    #map-status-banner {
+      position: fixed;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 1200;
+      display: none;
+      align-items: center;
+      gap: 10px;
+      max-width: calc(100vw - 24px);
+      padding: 10px 14px;
+      border-radius: 12px;
+      background-color: var(--vv-surface);
+      color: var(--vv-on-surface);
+      border: 1.5px solid var(--vv-primary);
+      box-shadow: var(--vv-shadow);
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    #map-status-banner.visible {
+      display: flex;
+    }
+
+    .vv-banner-retry {
+      min-height: 48px;
+      min-width: 48px;
+      padding: 0 16px;
+      border-radius: 10px;
+      border: none;
+      background-color: var(--vv-primary);
+      color: #FFFFFF;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .vv-banner-retry:focus-visible,
+    #offline-retry-btn:focus-visible {
+      outline: 3px solid var(--vv-focus);
+      outline-offset: 2px;
+    }
+
+    /* Fullscreen fallback when Leaflet CDN cannot load offline */
+    #offline-fallback {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 1500;
+      background-color: var(--vv-surface-alt);
+      color: var(--vv-on-surface);
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      gap: 14px;
+    }
+
+    #offline-fallback.visible {
+      display: flex;
+    }
+
+    #offline-fallback h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    #offline-fallback p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--vv-on-surface-muted);
+      max-width: 320px;
+    }
+
+    #offline-retry-btn {
+      min-height: 48px;
+      min-width: 148px;
+      padding: 0 20px;
+      border-radius: 24px;
+      border: none;
+      background-color: var(--vv-primary);
+      color: #FFFFFF;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .vv-pin-tech-pulse {
+        animation: none;
+        opacity: 0.35;
+      }
+      .leaflet-control-zoom a {
+        transition: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div
+    id="map"
+    role="application"
+    aria-label="Mapa interactivo de seguimiento de servicio VanVault"
+  ></div>
+
+  <div id="map-status-banner" role="status" aria-live="polite">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 2L2 20h20L12 2zm0 5l6.53 11H5.47L12 7zm-1 4v4h2v-4h-2zm0 6v2h2v-2h-2z" fill="#DC2626"/>
+    </svg>
+    <span id="map-status-text">Problemas al cargar el mapa. Verifica tu conexión.</span>
+    <button type="button" class="vv-banner-retry" id="banner-retry-btn">Reintentar</button>
+  </div>
+
+  <div id="offline-fallback" role="alert" aria-live="assertive">
+    <svg width="56" height="56" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z" fill="#DC2626"/>
+    </svg>
+    <h1>Mapa no disponible sin conexión</h1>
+    <p id="offline-fallback-msg">
+      No fue posible cargar las capas del mapa. Revisa tu conexión a Internet e intenta nuevamente.
+    </p>
+    <button type="button" id="offline-retry-btn" onclick="window.location.reload()">
+      Reintentar carga
+    </button>
+  </div>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+  ></script>
+  <script
+    src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.min.js"
+    crossorigin=""
+  ></script>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // Default center: Bogotá, Colombia (matches VanVault demo orders until Android sets markers)
+      var DEFAULT_LAT = 4.6698;
+      var DEFAULT_LNG = -74.0548;
+      var DEFAULT_ZOOM = 14;
+      var PRIMARY_RED = '#DC2626';
+      var TECH_BLUE = '#1D4ED8';
+      var ROUTE_TIMEOUT_MS = 8000;
+      var MAX_BREADCRUMB_POINTS = 200;
+
+      var map = null;
+      var tileLayer = null;
+      var clientMarker = null;
+      var technicianMarker = null;
+      var routingControl = null;
+      var routeLayerGroup = null;
+      var routeFallbackTimer = null;
+      var breadcrumbPolyline = null;
+      var breadcrumbCoords = [];
+      var techAnimationFrame = null;
+
+      var isDarkMode = false;
+      var followMode = false;
+      var routeRequestId = 0;
+      var tileErrorCount = 0;
+      var tileLoadCount = 0;
+      var lastTileErrorNotifiedAt = 0;
+      var mapInitialized = false;
+
+      var prefersReducedMotion =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      // Safe Android @JavascriptInterface bridge helpers
+      function notifyMapReady() {
+        try {
+          if (window.VanVaultMapBridge && typeof window.VanVaultMapBridge.onMapReady === 'function') {
+            window.VanVaultMapBridge.onMapReady();
+          }
+        } catch (err) {
+          console.warn('VanVaultMapBridge.onMapReady error:', err);
+        }
+      }
+
+      function notifyMapError(message) {
+        try {
+          if (window.VanVaultMapBridge && typeof window.VanVaultMapBridge.onMapError === 'function') {
+            window.VanVaultMapBridge.onMapError(String(message || 'Error al cargar el mapa'));
+          }
+        } catch (err) {
+          console.warn('VanVaultMapBridge.onMapError error:', err);
+        }
+      }
+
+      function notifyRouteMetrics(distanceMeters, durationSeconds) {
+        try {
+          if (
+            window.VanVaultMapBridge &&
+            typeof window.VanVaultMapBridge.onRouteCalculated === 'function'
+          ) {
+            window.VanVaultMapBridge.onRouteCalculated(distanceMeters, durationSeconds);
+          }
+        } catch (err) {
+          // Optional bridge callback; ignore if not implemented on Android side
+        }
+      }
+
+      function isValidCoord(lat, lng) {
+        return (
+          typeof lat === 'number' &&
+          typeof lng === 'number' &&
+          isFinite(lat) &&
+          isFinite(lng) &&
+          lat >= -90 &&
+          lat <= 90 &&
+          lng >= -180 &&
+          lng <= 180
+        );
+      }
+
+      function escapeHtml(value) {
+        return String(value || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function showBanner(message) {
+        var banner = document.getElementById('map-status-banner');
+        var text = document.getElementById('map-status-text');
+        if (text && message) {
+          text.textContent = message;
+        }
+        if (banner) {
+          banner.classList.add('visible');
+        }
+      }
+
+      function hideBanner() {
+        var banner = document.getElementById('map-status-banner');
+        if (banner) {
+          banner.classList.remove('visible');
+        }
+      }
+
+      function showOfflineFallback(message) {
+        var fallback = document.getElementById('offline-fallback');
+        var msg = document.getElementById('offline-fallback-msg');
+        if (msg && message) {
+          msg.textContent = message;
+        }
+        if (fallback) {
+          fallback.classList.add('visible');
+        }
+      }
+
+      // Distinct Client Marker: Teardrop Pin (#DC2626) + Home SVG Icon + Text Tag (WCAG Item 19)
+      function createClientDivIcon(label) {
+        var safeLabel = escapeHtml(label || 'Cliente');
+        var html =
+          '<div class="vv-marker-root" role="img" aria-label="Ubicación del cliente: ' + safeLabel + '">' +
+            '<svg class="vv-pin-client" viewBox="0 0 40 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+              '<path d="M20 2C10.6 2 3 9.6 3 19c0 11.7 14.7 25.3 16 26.5a1.5 1.5 0 0 0 2 0C22.3 44.3 37 30.7 37 19 37 9.6 29.4 2 20 2z" fill="' + PRIMARY_RED + '" stroke="#FFFFFF" stroke-width="2.5"/>' +
+              '<path d="M20 11.5L12 18.2h2.3V25h4.2v-4.2h3V25h4.2v-6.8H28L20 11.5z" fill="#FFFFFF"/>' +
+            '</svg>' +
+            '<span class="vv-marker-label vv-marker-label--client">' + safeLabel + '</span>' +
+          '</div>';
+
+        return L.divIcon({
+          className: 'vv-marker-icon',
+          html: html,
+          iconSize: [120, 68],
+          iconAnchor: [60, 48],
+          popupAnchor: [0, -46]
+        });
+      }
+
+      // Distinct Technician Marker: Circle + Radar Pulse (#1D4ED8) + Wrench/Van SVG Icon + Text Tag (WCAG Item 19)
+      function createTechnicianDivIcon(label) {
+        var safeLabel = escapeHtml(label || 'Técnico');
+        var html =
+          '<div class="vv-marker-root" role="img" aria-label="Ubicación del técnico: ' + safeLabel + '">' +
+            '<div class="vv-pin-tech-wrap">' +
+              '<div class="vv-pin-tech-pulse"></div>' +
+              '<div class="vv-pin-tech-badge">' +
+                '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+                  '<path d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z" fill="#FFFFFF"/>' +
+                '</svg>' +
+              '</div>' +
+            '</div>' +
+            '<span class="vv-marker-label vv-marker-label--tech">' + safeLabel + '</span>' +
+          '</div>';
+
+        return L.divIcon({
+          className: 'vv-marker-icon',
+          html: html,
+          iconSize: [120, 64],
+          iconAnchor: [60, 22],
+          popupAnchor: [0, -24]
+        });
+      }
+
+      function buildPopupHtml(roleClass, roleText, title) {
+        return (
+          '<div>' +
+            '<span class="vv-popup-role ' + roleClass + '">' + escapeHtml(roleText) + '</span>' +
+            '<span class="vv-popup-title">' + escapeHtml(title) + '</span>' +
+          '</div>'
+        );
+      }
+
+      function getCasingColor() {
+        return isDarkMode ? '#0F172A' : '#FFFFFF';
+      }
+
+      function buildPolylinePair(latLngs, dashed) {
+        var casing = L.polyline(latLngs, {
+          color: getCasingColor(),
+          weight: 8,
+          opacity: 0.85,
+          lineCap: 'round',
+          lineJoin: 'round',
+          dashArray: dashed ? '10, 10' : null,
+          interactive: false
+        });
+
+        var primary = L.polyline(latLngs, {
+          color: PRIMARY_RED,
+          weight: 5,
+          opacity: 0.95,
+          lineCap: 'round',
+          lineJoin: 'round',
+          dashArray: dashed ? '10, 10' : null,
+          interactive: false
+        });
+
+        return L.featureGroup([casing, primary]);
+      }
+
+      function fitBoundsIncludingMarkers(extraBounds) {
+        if (!map) return;
+        var bounds = extraBounds ? L.latLngBounds(extraBounds) : L.latLngBounds([]);
+
+        if (clientMarker) {
+          bounds.extend(clientMarker.getLatLng());
+        }
+        if (technicianMarker) {
+          bounds.extend(technicianMarker.getLatLng());
+        }
+
+        if (bounds.isValid()) {
+          if (bounds.getNorthEast().equals(bounds.getSouthWest())) {
+            map.setView(bounds.getCenter(), 15, { animate: !prefersReducedMotion });
+          } else {
+            map.fitBounds(bounds, {
+              padding: [56, 56],
+              maxZoom: 17,
+              animate: !prefersReducedMotion
+            });
+          }
+        }
+      }
+
+      function drawFallbackStraightRoute(lat1, lng1, lat2, lng2) {
+        if (!map) return;
+        if (routeLayerGroup) {
+          map.removeLayer(routeLayerGroup);
+          routeLayerGroup = null;
+        }
+        var points = [
+          [lat1, lng1],
+          [lat2, lng2]
+        ];
+        routeLayerGroup = buildPolylinePair(points, true).addTo(map);
+        fitBoundsIncludingMarkers(points);
+      }
+
+      function clearRouteInternal() {
+        routeRequestId += 1;
+        if (routeFallbackTimer) {
+          clearTimeout(routeFallbackTimer);
+          routeFallbackTimer = null;
+        }
+        if (routingControl && map) {
+          try {
+            map.removeControl(routingControl);
+          } catch (err) {
+            console.warn('Error removing routingControl:', err);
+          }
+          routingControl = null;
+        }
+        if (routeLayerGroup && map) {
+          try {
+            map.removeLayer(routeLayerGroup);
+          } catch (err) {
+            console.warn('Error removing routeLayerGroup:', err);
+          }
+          routeLayerGroup = null;
+        }
+      }
+
+      function initMap() {
+        if (typeof L === 'undefined') {
+          var offlineMsg = 'No se pudo cargar LeafletJS. Verifica tu conexión a Internet.';
+          showOfflineFallback(offlineMsg);
+          notifyMapError(offlineMsg);
+          return;
+        }
+
+        map = L.map('map', {
+          center: [DEFAULT_LAT, DEFAULT_LNG],
+          zoom: DEFAULT_ZOOM,
+          zoomControl: false,
+          attributionControl: true
+        });
+
+        L.control
+          .zoom({
+            position: 'topleft',
+            zoomInTitle: 'Acercar mapa',
+            zoomOutTitle: 'Alejar mapa'
+          })
+          .addTo(map);
+
+        tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 19,
+          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+        });
+
+        tileLayer.on('tileload', function () {
+          tileLoadCount += 1;
+          tileErrorCount = 0;
+          hideBanner();
+        });
+
+        tileLayer.on('tileerror', function () {
+          tileErrorCount += 1;
+          var now = Date.now();
+          var shouldNotify =
+            (!navigator.onLine || (tileErrorCount >= 3 && tileLoadCount === 0) || tileErrorCount >= 6) &&
+            now - lastTileErrorNotifiedAt > 6000;
+
+          if (shouldNotify) {
+            lastTileErrorNotifiedAt = now;
+            var msg = !navigator.onLine
+              ? 'Sin conexión a Internet. Los mapas requieren red activa.'
+              : 'Error al descargar los mosaicos de OpenStreetMap.';
+            showBanner(msg);
+            notifyMapError(msg);
+          }
+        });
+
+        tileLayer.addTo(map);
+
+        // Retry button inside status banner
+        var retryBtn = document.getElementById('banner-retry-btn');
+        if (retryBtn) {
+          retryBtn.addEventListener('click', function () {
+            hideBanner();
+            tileErrorCount = 0;
+            if (tileLayer) {
+              tileLayer.redraw();
+            }
+          });
+        }
+
+        // Connectivity lifecycle handlers (Item 12)
+        window.addEventListener('offline', function () {
+          var msg = 'Conexión perdida. Mostrando última vista disponible.';
+          showBanner(msg);
+          notifyMapError(msg);
+        });
+
+        window.addEventListener('online', function () {
+          hideBanner();
+          tileErrorCount = 0;
+          if (tileLayer) {
+            tileLayer.redraw();
+          }
+        });
+
+        // Keep Leaflet viewport synced when WebView resizes inside Jetpack Compose
+        window.addEventListener('resize', function () {
+          if (map) {
+            map.invalidateSize();
+          }
+        });
+
+        map.whenReady(function () {
+          mapInitialized = true;
+          map.invalidateSize();
+          notifyMapReady();
+        });
+      }
+
+      // =====================================================================
+      // GLOBAL JS API EXPOSED TO ANDROID WEBVIEW (window.*)
+      // =====================================================================
+
+      window.setClientMarker = function (lat, lng, label) {
+        var parsedLat = Number(lat);
+        var parsedLng = Number(lng);
+        if (!map || !isValidCoord(parsedLat, parsedLng)) return;
+
+        var displayLabel = label && String(label).trim() ? String(label).trim() : 'Cliente';
+        var icon = createClientDivIcon(displayLabel);
+        var popupHtml = buildPopupHtml('vv-popup-role--client', 'Cliente · Destino', displayLabel);
+
+        if (clientMarker) {
+          clientMarker.setLatLng([parsedLat, parsedLng]);
+          clientMarker.setIcon(icon);
+          clientMarker.setPopupContent(popupHtml);
+        } else {
+          clientMarker = L.marker([parsedLat, parsedLng], {
+            icon: icon,
+            title: 'Cliente: ' + displayLabel,
+            alt: 'Ubicación del cliente ' + displayLabel,
+            zIndexOffset: 200
+          })
+            .addTo(map)
+            .bindPopup(popupHtml);
+        }
+
+        if (!technicianMarker && !routeLayerGroup && !routingControl) {
+          map.setView([parsedLat, parsedLng], Math.max(map.getZoom(), 15), {
+            animate: !prefersReducedMotion
+          });
+        }
+      };
+
+      window.setTechnicianMarker = function (lat, lng, label) {
+        var parsedLat = Number(lat);
+        var parsedLng = Number(lng);
+        if (!map || !isValidCoord(parsedLat, parsedLng)) return;
+
+        var displayLabel = label && String(label).trim() ? String(label).trim() : 'Técnico';
+        var icon = createTechnicianDivIcon(displayLabel);
+        var popupHtml = buildPopupHtml('vv-popup-role--tech', 'Técnico · En vivo', displayLabel);
+
+        if (techAnimationFrame) {
+          cancelAnimationFrame(techAnimationFrame);
+          techAnimationFrame = null;
+        }
+
+        if (technicianMarker) {
+          technicianMarker.setLatLng([parsedLat, parsedLng]);
+          technicianMarker.setIcon(icon);
+          technicianMarker.setPopupContent(popupHtml);
+        } else {
+          technicianMarker = L.marker([parsedLat, parsedLng], {
+            icon: icon,
+            title: 'Técnico: ' + displayLabel,
+            alt: 'Ubicación del técnico ' + displayLabel,
+            zIndexOffset: 300
+          })
+            .addTo(map)
+            .bindPopup(popupHtml);
+        }
+
+        breadcrumbCoords = [[parsedLat, parsedLng]];
+        if (breadcrumbPolyline) {
+          breadcrumbPolyline.setLatLngs(breadcrumbCoords);
+        }
+      };
+
+      window.drawRoute = function (lat1, lng1, lat2, lng2) {
+        var startLat = Number(lat1);
+        var startLng = Number(lng1);
+        var endLat = Number(lat2);
+        var endLng = Number(lng2);
+
+        if (!map || !isValidCoord(startLat, startLng) || !isValidCoord(endLat, endLng)) {
+          return;
+        }
+
+        clearRouteInternal();
+
+        // Immediate viewport feedback while route resolves (<100ms, Item 11)
+        fitBoundsIncludingMarkers([
+          [startLat, startLng],
+          [endLat, endLng]
+        ]);
+
+        // Fallback if Leaflet Routing Machine did not load from CDN
+        if (typeof L.Routing === 'undefined' || typeof L.Routing.control !== 'function') {
+          drawFallbackStraightRoute(startLat, startLng, endLat, endLng);
+          return;
+        }
+
+        var currentRequestId = routeRequestId;
+        var resolved = false;
+
+        routeFallbackTimer = setTimeout(function () {
+          if (!resolved && currentRequestId === routeRequestId) {
+            drawFallbackStraightRoute(startLat, startLng, endLat, endLng);
+          }
+        }, ROUTE_TIMEOUT_MS);
+
+        try {
+          routingControl = L.Routing.control({
+            waypoints: [L.latLng(startLat, startLng), L.latLng(endLat, endLng)],
+            router: L.Routing.osrmv1({
+              serviceUrl: 'https://router.project-osrm.org/route/v1',
+              profile: 'driving',
+              timeout: ROUTE_TIMEOUT_MS
+            }),
+            addWaypoints: false,
+            draggableWaypoints: false,
+            routeWhileDragging: false,
+            fitSelectedRoutes: false,
+            show: false,
+            showAlternatives: false,
+            createMarker: function () {
+              return null;
+            },
+            lineOptions: {
+              styles: [
+                { color: getCasingColor(), opacity: 0.85, weight: 8 },
+                { color: PRIMARY_RED, opacity: 0.95, weight: 5 }
+              ],
+              extendToWaypoints: true,
+              missingRouteTolerance: 0
+            }
+          });
+
+          routingControl.on('routesfound', function (event) {
+            if (currentRequestId !== routeRequestId) return;
+            resolved = true;
+            if (routeFallbackTimer) {
+              clearTimeout(routeFallbackTimer);
+              routeFallbackTimer = null;
+            }
+            if (routeLayerGroup && map) {
+              map.removeLayer(routeLayerGroup);
+              routeLayerGroup = null;
+            }
+            if (event && event.routes && event.routes.length > 0) {
+              var route = event.routes[0];
+              if (route.coordinates && route.coordinates.length > 0) {
+                fitBoundsIncludingMarkers(route.coordinates);
+              }
+              if (route.summary) {
+                notifyRouteMetrics(route.summary.totalDistance, route.summary.totalTime);
+              }
+            }
+          });
+
+          routingControl.on('routingerror', function () {
+            if (currentRequestId !== routeRequestId) return;
+            resolved = true;
+            if (routeFallbackTimer) {
+              clearTimeout(routeFallbackTimer);
+              routeFallbackTimer = null;
+            }
+            drawFallbackStraightRoute(startLat, startLng, endLat, endLng);
+          });
+
+          routingControl.addTo(map);
+        } catch (err) {
+          resolved = true;
+          if (routeFallbackTimer) {
+            clearTimeout(routeFallbackTimer);
+            routeFallbackTimer = null;
+          }
+          drawFallbackStraightRoute(startLat, startLng, endLat, endLng);
+        }
+      };
+
+      window.drawRouteGeoJson = function (geoJsonCoordsJson) {
+        if (!map || geoJsonCoordsJson == null) return;
+
+        var parsed;
+        try {
+          parsed =
+            typeof geoJsonCoordsJson === 'string'
+              ? JSON.parse(geoJsonCoordsJson)
+              : geoJsonCoordsJson;
+        } catch (err) {
+          console.warn('Invalid GeoJSON coordinates payload:', err);
+          return;
+        }
+
+        // Accept raw [[lng, lat], ...] array or GeoJSON LineString { coordinates: [...] }
+        var rawCoords = Array.isArray(parsed)
+          ? parsed
+          : parsed && Array.isArray(parsed.coordinates)
+          ? parsed.coordinates
+          : null;
+
+        if (!rawCoords || rawCoords.length < 2) return;
+
+        var latLngs = [];
+        for (var i = 0; i < rawCoords.length; i++) {
+          var pair = rawCoords[i];
+          if (Array.isArray(pair) && pair.length >= 2) {
+            var lng = Number(pair[0]);
+            var lat = Number(pair[1]);
+            if (isValidCoord(lat, lng)) {
+              latLngs.push([lat, lng]);
+            }
+          }
+        }
+
+        if (latLngs.length < 2) return;
+
+        clearRouteInternal();
+        routeLayerGroup = buildPolylinePair(latLngs, false).addTo(map);
+        fitBoundsIncludingMarkers(latLngs);
+      };
+
+      window.updateTechnicianPosition = function (lat, lng, shouldCenter) {
+        var targetLat = Number(lat);
+        var targetLng = Number(lng);
+        if (!map || !isValidCoord(targetLat, targetLng)) return;
+
+        if (!technicianMarker) {
+          window.setTechnicianMarker(targetLat, targetLng, 'Técnico');
+          if (followMode || shouldCenter === true) {
+            map.panTo([targetLat, targetLng], { animate: !prefersReducedMotion });
+          }
+          return;
+        }
+
+        var startLatLng = technicianMarker.getLatLng();
+        var deltaLat = targetLat - startLatLng.lat;
+        var deltaLng = targetLng - startLatLng.lng;
+
+        if (techAnimationFrame) {
+          cancelAnimationFrame(techAnimationFrame);
+          techAnimationFrame = null;
+        }
+
+        // Smooth interpolation unless reduced motion is active or movement is negligible
+        if (prefersReducedMotion || (Math.abs(deltaLat) < 1e-6 && Math.abs(deltaLng) < 1e-6)) {
+          technicianMarker.setLatLng([targetLat, targetLng]);
+        } else {
+          var durationMs = 450;
+          var startTime = performance.now();
+
+          var step = function (now) {
+            var progress = Math.min((now - startTime) / durationMs, 1);
+            // Ease-out cubic
+            var eased = 1 - Math.pow(1 - progress, 3);
+            var nextLat = startLatLng.lat + deltaLat * eased;
+            var nextLng = startLatLng.lng + deltaLng * eased;
+            technicianMarker.setLatLng([nextLat, nextLng]);
+
+            if (progress < 1) {
+              techAnimationFrame = requestAnimationFrame(step);
+            } else {
+              techAnimationFrame = null;
+            }
+          };
+
+          techAnimationFrame = requestAnimationFrame(step);
+        }
+
+        // Update tracking breadcrumb trail
+        var lastPoint = breadcrumbCoords.length > 0 ? breadcrumbCoords[breadcrumbCoords.length - 1] : null;
+        if (!lastPoint || lastPoint[0] !== targetLat || lastPoint[1] !== targetLng) {
+          breadcrumbCoords.push([targetLat, targetLng]);
+          if (breadcrumbCoords.length > MAX_BREADCRUMB_POINTS) {
+            breadcrumbCoords.shift();
+          }
+          if (!breadcrumbPolyline) {
+            breadcrumbPolyline = L.polyline(breadcrumbCoords, {
+              color: TECH_BLUE,
+              weight: 3,
+              opacity: 0.75,
+              dashArray: '4, 8',
+              lineCap: 'round',
+              interactive: false
+            }).addTo(map);
+          } else {
+            breadcrumbPolyline.setLatLngs(breadcrumbCoords);
+          }
+        }
+
+        if (followMode || shouldCenter === true) {
+          map.panTo([targetLat, targetLng], { animate: !prefersReducedMotion });
+        }
+      };
+
+      window.clearRoute = function () {
+        clearRouteInternal();
+      };
+
+      window.centerOn = function (lat, lng, zoom) {
+        var parsedLat = Number(lat);
+        var parsedLng = Number(lng);
+        if (!map || !isValidCoord(parsedLat, parsedLng)) return;
+
+        var parsedZoom = typeof zoom === 'number' && isFinite(zoom) ? zoom : DEFAULT_ZOOM;
+        var clampedZoom = Math.max(3, Math.min(19, parsedZoom));
+        map.setView([parsedLat, parsedLng], clampedZoom, { animate: !prefersReducedMotion });
+      };
+
+      window.setFollowMode = function (enabled) {
+        followMode = Boolean(enabled);
+        if (followMode && technicianMarker && map) {
+          map.panTo(technicianMarker.getLatLng(), { animate: !prefersReducedMotion });
+        }
+      };
+
+      window.setDarkMode = function (isDark) {
+        isDarkMode = Boolean(isDark);
+        if (isDarkMode) {
+          document.documentElement.classList.add('dark-mode');
+        } else {
+          document.documentElement.classList.remove('dark-mode');
+        }
+
+        // Update active route casing contrast if a GeoJSON/fallback polyline is shown
+        if (routeLayerGroup && typeof routeLayerGroup.getLayers === 'function') {
+          var layers = routeLayerGroup.getLayers();
+          if (layers.length > 0 && typeof layers[0].setStyle === 'function') {
+            layers[0].setStyle({ color: getCasingColor() });
+          }
+        }
+      };
+
+      // Boot map when DOM is ready
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initMap);
+      } else {
+        initMap();
+      }
+    })();
+  </script>
+</body>
+</html>
