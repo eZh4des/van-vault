@@ -5,10 +5,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import com.vanvault.android.ui.i18n.LocalAppStrings
+import com.vanvault.android.ui.theme.Dimens
 
 /**
  * TopBar reutilizable con botón back — coincide con todos los SVGs del proyecto.
@@ -32,6 +32,7 @@ fun M3TopBarWithBack(
     modifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
+    val strings = LocalAppStrings.current
     TopAppBar(
         modifier = modifier,
         title = {
@@ -44,11 +45,11 @@ fun M3TopBarWithBack(
         navigationIcon = {
             IconButton(
                 onClick = onBackClick,
-                modifier = Modifier.size(48.dp) // WCAG: 48dp touch target
+                modifier = Modifier.size(Dimens.MinTouchTarget) // WCAG: 48dp touch target
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Volver"
+                    contentDescription = strings.back
                 )
             }
         },

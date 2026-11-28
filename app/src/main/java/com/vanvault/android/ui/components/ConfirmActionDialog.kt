@@ -1,7 +1,8 @@
 package com.vanvault.android.ui.components
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.*
@@ -10,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.vanvault.android.ui.theme.Dimens
 
 /**
  * Dialog de confirmación para acciones destructivas o irreversibles.
@@ -75,15 +77,15 @@ fun ConfirmActionDialog(
             )
         },
         text = {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     text = message,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (itemName != null) {
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(Dimens.CardGap))
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = MaterialTheme.shapes.small,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -92,7 +94,7 @@ fun ConfirmActionDialog(
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = Dimens.CardGap, vertical = Dimens.ItemGap),
                             maxLines = 2
                         )
                     }
@@ -109,7 +111,7 @@ fun ConfirmActionDialog(
                     containerColor = accentColor,
                     contentColor = onAccentColor
                 ),
-                modifier = Modifier.heightIn(min = 48.dp) // WCAG 2.5.8
+                modifier = Modifier.heightIn(min = Dimens.MinTouchTarget) // WCAG 2.5.8
             ) {
                 Text(confirmLabel, fontWeight = FontWeight.Bold)
             }
@@ -117,13 +119,13 @@ fun ConfirmActionDialog(
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp)
+                modifier = Modifier.heightIn(min = Dimens.MinTouchTarget)
             ) {
                 Text(dismissLabel)
             }
         },
         containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(28.dp)
+        shape = MaterialTheme.shapes.extraLarge
     )
 }
 

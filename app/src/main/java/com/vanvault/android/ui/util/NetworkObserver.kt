@@ -40,23 +40,31 @@ fun rememberIsOnline(): State<Boolean> {
             override fun onUnavailable() { isOnline.value = false }
         }
 
-        // Estado inicial (por si ya estamos offline al abrir la pantalla)
-        val capabilities = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        // Estado inicial (por si ya estamos offline / Modo Avion al abrir la pantalla)
+        val capabilities = try {
+            cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        } catch (_: Exception) {
+            null
+        }
         isOnline.value = capabilities?.hasCapability(
             NetworkCapabilities.NET_CAPABILITY_INTERNET
-        ) ?: true
+        ) ?: false
 
+        var callbackRegistered = false
         try {
             cm.registerDefaultNetworkCallback(callback)
-        } catch (e: SecurityException) {
+            callbackRegistered = true
+        } catch (_: Exception) {
             isOnline.value = true
         }
 
         onDispose {
-            try {
-                cm.unregisterNetworkCallback(callback)
-            } catch (e: IllegalArgumentException) {
-                // El callback ya fue desregistrado
+            if (callbackRegistered) {
+                try {
+                    cm.unregisterNetworkCallback(callback)
+                } catch (_: Exception) {
+                    // El callback ya fue desregistrado
+                }
             }
         }
     }

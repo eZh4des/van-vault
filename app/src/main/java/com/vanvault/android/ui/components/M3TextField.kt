@@ -16,6 +16,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.vanvault.android.ui.i18n.LocalAppStrings
+import com.vanvault.android.ui.theme.Dimens
 
 /**
  * Campo de texto M3 reutilizable para todos los formularios de la app.
@@ -52,73 +54,72 @@ fun M3TextField(
     minLines: Int = 1,
     trailingIcon: @Composable (() -> Unit)? = null
 ) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics {
-                    // Etiqueta explicita para TalkBack: el label flotante
-                    // puede no anunciarse cuando el campo tiene valor.
-                    contentDescription = label
-                },
-            label = { Text(label) },
-            enabled = enabled,
-            isError = isError,
-            singleLine = singleLine,
-            minLines = minLines,
-            visualTransformation = when {
-                isPassword && !passwordVisible -> PasswordVisualTransformation()
-                else -> VisualTransformation.None
+    val strings = LocalAppStrings.current
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics {
+                // Etiqueta explicita para TalkBack: el label flotante
+                // puede no anunciarse cuando el campo tiene valor.
+                contentDescription = label
             },
-            keyboardOptions = KeyboardOptions(
-                keyboardType = keyboardType,
-                imeAction = imeAction
-            ),
-            keyboardActions = keyboardActions,
-            shape = MaterialTheme.shapes.small,
-            trailingIcon = when {
-                isPassword && onTogglePasswordVisibility != null -> {
-                    {
-                        IconButton(
-                            onClick = onTogglePasswordVisibility,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (passwordVisible)
-                                    Icons.Filled.VisibilityOff
-                                else
-                                    Icons.Filled.Visibility,
-                                contentDescription = if (passwordVisible)
-                                    "Ocultar contraseña"
-                                else
-                                    "Mostrar contraseña",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+        label = { Text(label) },
+        enabled = enabled,
+        isError = isError,
+        singleLine = singleLine,
+        minLines = minLines,
+        visualTransformation = when {
+            isPassword && !passwordVisible -> PasswordVisualTransformation()
+            else -> VisualTransformation.None
+        },
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType,
+            imeAction = imeAction
+        ),
+        keyboardActions = keyboardActions,
+        shape = MaterialTheme.shapes.small,
+        trailingIcon = when {
+            isPassword && onTogglePasswordVisibility != null -> {
+                {
+                    IconButton(
+                        onClick = onTogglePasswordVisibility,
+                        modifier = Modifier.size(Dimens.MinTouchTarget)
+                    ) {
+                        Icon(
+                            imageVector = if (passwordVisible)
+                                Icons.Filled.VisibilityOff
+                            else
+                                Icons.Filled.Visibility,
+                            contentDescription = if (passwordVisible)
+                                strings.hidePassword
+                            else
+                                strings.showPassword,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
-                else -> trailingIcon
-            },
-            supportingText = when {
-                isError && errorMessage != null -> {
-                    { Text(errorMessage, color = MaterialTheme.colorScheme.error) }
-                }
-                supportingText != null -> {
-                    { Text(supportingText) }
-                }
-                else -> null
-            },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                errorBorderColor = MaterialTheme.colorScheme.error,
-                focusedLabelColor = MaterialTheme.colorScheme.primary,
-                unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                errorLabelColor = MaterialTheme.colorScheme.error,
-                cursorColor = MaterialTheme.colorScheme.primary
-            )
+            }
+            else -> trailingIcon
+        },
+        supportingText = when {
+            isError && errorMessage != null -> {
+                { Text(errorMessage, color = MaterialTheme.colorScheme.error) }
+            }
+            supportingText != null -> {
+                { Text(supportingText) }
+            }
+            else -> null
+        },
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+            errorBorderColor = MaterialTheme.colorScheme.error,
+            focusedLabelColor = MaterialTheme.colorScheme.primary,
+            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            errorLabelColor = MaterialTheme.colorScheme.error,
+            cursorColor = MaterialTheme.colorScheme.primary
         )
-    }
+    )
 }

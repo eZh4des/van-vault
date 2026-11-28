@@ -2,49 +2,49 @@ package com.vanvault.android.ui.util
 
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 
 /**
- * Modificadores de accesibilidad reutilizables (T09 — Item 17 de la auditoría).
+ * Modificadores de accesibilidad reutilizables (Item 17 de la auditoría — TalkBack).
  *
- * **Por qué un helper?**
- * TalkBack lee cada nodo hijo por separado. En una Card con ícono + título +
- * subtítulo + valor, el usuario tendría que deslizar 4 veces para entender
- * un solo elemento. `mergeDescendants = true` hace que se anuncie como
- * una unidad.
- *
- * Este helper centraliza el patron (DRY) y garantiza que se aplique de
- * forma consistente en todas las pantallas.
+ * Usa `clearAndSetSemantics` cuando se provee una `description` explícita para
+ * evitar anuncios duplicados (descripción personalizada + textos hijos), y
+ * `semantics(mergeDescendants = true)` cuando se heredan las etiquetas de los hijos.
  */
 object A11y {
 
     /**
      * Agrupa los descendientes en un solo nodo accesible.
      *
-     * @param description Descripcion del elemento completo. Si es null, se
-     *   usan las etiquetas de los hijos.
-     * @param state Estado actual ("Expandido", "Seleccionado", etc).
-     *   Se anuncia como "estado: <valor>".
+     * @param description Descripción consolidada del elemento. Si no es null,
+     *   reemplaza la semántica de los hijos para evitar lectura doble en TalkBack.
+     * @param state Estado actual ("Expandido", "Seleccionado", etc.).
+     * @param role Rol semántico opcional (null para contenedores no accionables).
      */
     fun Modifier.merged(
         description: String? = null,
         state: String? = null,
         role: Role? = Role.Button
-    ): Modifier = semantics(mergeDescendants = true) {
-        description?.let { contentDescription = it }
-        state?.let { stateDescription = it }
-        role?.let { this.role = it }
+    ): Modifier = if (description != null) {
+        clearAndSetSemantics {
+            contentDescription = description
+            state?.let { stateDescription = it }
+            role?.let { this.role = it }
+        }
+    } else {
+        semantics(mergeDescendants = true) {
+            state?.let { stateDescription = it }
+            role?.let { this.role = it }
+        }
     }
 
     /**
      * Agrupa y marca un elemento como seleccionable/accionable.
-     *
-     * @param onClickLabel Etiqueta de la accion ("Seleccionar", "Abrir").
-     *   Es lo que TalkBack anuncia al final ("doble toque para <etiqueta>").
      */
     fun Modifier.mergedAction(
         description: String? = null,
@@ -52,17 +52,23 @@ object A11y {
         onClickLabel: String? = null,
         role: Role = Role.Button,
         onClick: () -> Unit
-    ): Modifier = semantics(mergeDescendants = true) {
-        description?.let { contentDescription = it }
-        state?.let { stateDescription = it }
-        this.role = role
-        this.onClick(label = onClickLabel) { onClick(); true }
+    ): Modifier = if (description != null) {
+        clearAndSetSemantics {
+            contentDescription = description
+            state?.let { stateDescription = it }
+            this.role = role
+            this.onClick(label = onClickLabel) { onClick(); true }
+        }
+    } else {
+        semantics(mergeDescendants = true) {
+            state?.let { stateDescription = it }
+            this.role = role
+            this.onClick(label = onClickLabel) { onClick(); true }
+        }
     }
 
     /**
-     * Marca un elemento como decorativo: TalkBack lo ignora por completo.
-     * Equivalente a `importantForAccessibility="no"` en el mundo XML.
+     * Marca un elemento como puramente decorativo para que TalkBack lo ignore.
      */
-    fun Modifier.decorative(): Modifier =
-        semantics(mergeDescendants = true) { }
+    fun Modifier.decorative(): Modifier = clearAndSetSemantics { }
 }

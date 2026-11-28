@@ -9,7 +9,9 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -144,18 +146,29 @@ data class VanVaultExtraColors(
     val onWarningContainer: Color
 )
 
-val LocalVanVaultExtraColors = androidx.compose.runtime.staticCompositionLocalOf {
-    VanVaultExtraColors(
-        success = LightSuccess,
-        onSuccess = LightOnSuccess,
-        successContainer = LightSuccessContainer,
-        onSuccessContainer = LightOnSuccessContainer,
-        warning = LightWarning,
-        onWarning = LightOnWarning,
-        warningContainer = LightWarningContainer,
-        onWarningContainer = LightOnWarningContainer
-    )
-}
+private val LightExtraColors = VanVaultExtraColors(
+    success = LightSuccess,
+    onSuccess = LightOnSuccess,
+    successContainer = LightSuccessContainer,
+    onSuccessContainer = LightOnSuccessContainer,
+    warning = LightWarning,
+    onWarning = LightOnWarning,
+    warningContainer = LightWarningContainer,
+    onWarningContainer = LightOnWarningContainer
+)
+
+private val DarkExtraColors = VanVaultExtraColors(
+    success = DarkSuccess,
+    onSuccess = DarkOnSuccess,
+    successContainer = DarkSuccessContainer,
+    onSuccessContainer = DarkOnSuccessContainer,
+    warning = DarkWarning,
+    onWarning = DarkOnWarning,
+    warningContainer = DarkWarningContainer,
+    onWarningContainer = DarkOnWarningContainer
+)
+
+val LocalVanVaultExtraColors = compositionLocalOf { LightExtraColors }
 
 /** Acceso ergonomico a los colores extendidos: `MaterialTheme.successColor`. */
 val MaterialTheme.successColor: Color
@@ -205,35 +218,13 @@ fun VanVaultTheme(
         else -> LightColorScheme
     }
 
-    val extraColors = if (darkTheme) {
-        VanVaultExtraColors(
-            success = DarkSuccess,
-            onSuccess = DarkOnSuccess,
-            successContainer = DarkSuccessContainer,
-            onSuccessContainer = DarkOnSuccessContainer,
-            warning = DarkWarning,
-            onWarning = DarkOnWarning,
-            warningContainer = DarkWarningContainer,
-            onWarningContainer = DarkOnWarningContainer
-        )
-    } else {
-        VanVaultExtraColors(
-            success = LightSuccess,
-            onSuccess = LightOnSuccess,
-            successContainer = LightSuccessContainer,
-            onSuccessContainer = LightOnSuccessContainer,
-            warning = LightWarning,
-            onWarning = LightOnWarning,
-            warningContainer = LightWarningContainer,
-            onWarningContainer = LightOnWarningContainer
-        )
-    }
+    val extraColors = if (darkTheme) DarkExtraColors else LightExtraColors
 
     // Sincronizar el color de la barra de estado del sistema con el tema.
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (view.context as Activity).window
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
             window.statusBarColor = colorScheme.background.toArgb()
             window.navigationBarColor = colorScheme.background.toArgb()
             WindowCompat.getInsetsController(window, view).apply {
@@ -243,7 +234,7 @@ fun VanVaultTheme(
         }
     }
 
-    androidx.compose.runtime.CompositionLocalProvider(
+    CompositionLocalProvider(
         LocalVanVaultExtraColors provides extraColors
     ) {
         MaterialTheme(

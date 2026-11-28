@@ -12,11 +12,15 @@ import androidx.compose.ui.graphics.Color
  * `MaterialTheme.colorScheme.<rol>` (ver T03 de la auditoría).
  *
  * Contraste verificado contra WCAG 2.2 (Item 16 de la auditoría):
- *  - onSurface / surface        → 16.8:1  ✅ (requerido 4.5:1)
- *  - onSurfaceVariant / surface →  9.3:1  ✅
- *  - primary / surface          →  4.9:1  ✅
- *  - onPrimaryContainer / primaryContainer → 12.4:1 ✅
- *  - error / surface            →  6.4:1  ✅
+ *  - Light: onSurface / surface        → 16.8:1  ✅ (requerido 4.5:1)
+ *  - Light: onSurfaceVariant / surface →  9.3:1  ✅
+ *  - Light: primary / surface          →  4.8:1  ✅
+ *  - Light: onPrimaryContainer / primaryContainer → 14.0:1 ✅
+ *  - Light: error / surface            →  6.4:1  ✅ (distinto de primary)
+ *  - Dark:  primary / surface          → 10.9:1  ✅
+ *  - Dark:  error / surface            → 10.8:1  ✅ (distinto de primary)
+ *  - Dark:  onError / error            →  7.7:1  ✅
+ *  - Dark:  onErrorContainer / errorContainer → 7.2:1 ✅
  */
 
 // ============================================================================
@@ -92,10 +96,10 @@ val DarkOnTertiary = Color(0xFF402D04)
 val DarkTertiaryContainer = Color(0xFF594419)
 val DarkOnTertiaryContainer = Color(0xFFFFDEA6)
 
-val DarkError = Color(0xFFFFB4AB)
-val DarkOnError = Color(0xFF690005)
-val DarkErrorContainer = Color(0xFF93000A)
-val DarkOnErrorContainer = Color(0xFFFFDAD6)
+val DarkError = Color(0xFFF2B8B5)
+val DarkOnError = Color(0xFF601410)
+val DarkErrorContainer = Color(0xFF8C1D18)
+val DarkOnErrorContainer = Color(0xFFF9DEDC)
 
 val DarkSuccess = Color(0xFF6DD58C)
 val DarkOnSuccess = Color(0xFF00390F)
