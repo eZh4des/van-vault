@@ -4,283 +4,206 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.vanvault.android.domain.model.Money
 import com.vanvault.android.domain.model.MonthlyRoiPoint
+import com.vanvault.android.domain.model.SaleRecord
 import com.vanvault.android.domain.model.SoldItem
 import com.vanvault.android.domain.model.TechnicianSalesSummary
 import com.vanvault.android.domain.model.UserProfile
 import com.vanvault.android.domain.model.UserRole
+import com.vanvault.android.domain.repository.ProductRepository
+import com.vanvault.android.domain.repository.SalesRepository
 import com.vanvault.android.domain.repository.UserRepository
-import com.vanvault.android.domain.usecase.GetRoiMetricsUseCase
-import com.vanvault.android.domain.usecase.GetSoldItemsUseCase
 import com.vanvault.android.domain.usecase.ObserveUserProfileUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Calendar
 import javax.inject.Inject
-import kotlin.math.round
 
 /**
  * ViewModel unificado para la pestaña Ventas y Analítica ([com.vanvault.android.ui.screens.SalesScreen]).
  *
- * Adapta los indicadores según el rol del usuario autenticado:
- *  - [UserRole.TECHNICIAN]: 4 KPIs en retícula 2×2, gráfica anual de inversión vs retorno
- *    y comparativa de productos adquiridos vs vendidos.
- *  - [UserRole.ADMIN]: resumen global y una tarjeta con gráfica dedicada de inversión vs retorno
- *    por cada técnico contratado de la empresa (leídos en tiempo real desde Firebase RTDB con
- *    respaldo demo solo si no existen técnicos registrados).
+ * Consume exclusivamente ventas reales persistidas en Firebase RTDB (`/sales`).
+ * Si aún no existen ventas registradas desde la app, expone `hasSales = false`
+ * para mostrar un Empty State claro (sin datos ficticios ni ventas de ejemplo).
  */
 @HiltViewModel
 class SalesViewModel @Inject constructor(
     private val observeUserProfile: ObserveUserProfileUseCase,
-    private val getRoiMetrics: GetRoiMetricsUseCase,
-    private val getSoldItems: GetSoldItemsUseCase,
+    private val salesRepository: SalesRepository,
+    private val productRepository: ProductRepository,
     private val userRepository: UserRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SalesUiState())
     val uiState: StateFlow<SalesUiState> = _uiState.asStateFlow()
 
-    @Volatile
-    private var latestRealTechnicians: List<UserProfile> = emptyList()
-
     init {
-        observeRole()
-        observeTechnicians()
-        refresh()
+        observeRealSalesAnalytics()
+        ensureOfflineFallback()
     }
 
-    private fun observeRole() {
+    private fun ensureOfflineFallback() {
         viewModelScope.launch {
-            observeUserProfile()
-                .catch { /* Mantiene el rol actual si no hay perfil remoto disponible */ }
-                .collect { profile ->
-                    val resolvedRole = profile?.role ?: UserRole.TECHNICIAN
-                    _uiState.update { state ->
-                        if (state.currentRole == resolvedRole) state
-                        else state.copy(currentRole = resolvedRole)
-                    }
-                }
+            delay(OFFLINE_FALLBACK_TIMEOUT_MS)
+            _uiState.update { state ->
+                if (state.isLoading) state.copy(isLoading = false, hasSales = false) else state
+            }
         }
     }
 
-    private fun observeTechnicians() {
+    private fun observeRealSalesAnalytics() {
         viewModelScope.launch {
-            userRepository.observeAllUsers()
-                .catch { emit(emptyList()) }
-                .collect { users ->
-                    val technicians = users
-                        .filter { it.role == UserRole.TECHNICIAN }
-                        .sortedWith(compareBy<UserProfile> { it.displayName.lowercase() }.thenBy { it.uid })
-                    latestRealTechnicians = technicians
-                    val summaries = buildTechnicianSummaries(technicians)
-                    _uiState.update { state ->
-                        state.copy(technicianSummaries = summaries)
+            combine(
+                observeUserProfile().catch { emit(null) },
+                salesRepository.observeSales().catch { emit(emptyList()) },
+                productRepository.observeInventory().catch { emit(emptyList()) }.onStart { emit(emptyList()) },
+                userRepository.observeAllUsers().catch { emit(emptyList()) }.onStart { emit(emptyList()) }
+            ) { profile, allSales, inventoryProducts, allUsers ->
+                val resolvedRole = profile?.role ?: UserRole.TECHNICIAN
+                val currentUid = profile?.uid.orEmpty()
+
+                val scopedSales = if (resolvedRole == UserRole.ADMIN) {
+                    allSales
+                } else {
+                    allSales.filter { sale ->
+                        currentUid.isNotBlank() && sale.technicianId == currentUid
                     }
                 }
+
+                if (scopedSales.isEmpty()) {
+                    return@combine SalesUiState(
+                        isLoading = false,
+                        currentRole = resolvedRole,
+                        hasSales = false
+                    )
+                }
+
+                val monthlyData = buildMonthlyPoints(scopedSales)
+                val activeMonths = monthlyData.count {
+                    it.revenue.cents > 0L || it.cost.cents > 0L
+                }.coerceAtLeast(1)
+
+                val totalRevenueCop = scopedSales.sumOf { it.effectiveRevenueCop }.toDouble()
+                val totalCostCop = scopedSales.sumOf { it.effectiveCostCop }.toDouble()
+                val totalProfitCop = totalRevenueCop - totalCostCop
+
+                val soldUnits = scopedSales.sumOf { it.totalUnitsSold }
+                val inventoryUnits = inventoryProducts.sumOf { it.quantity.coerceAtLeast(0) }
+                val acquiredUnits = (inventoryUnits + soldUnits).coerceAtLeast(soldUnits)
+
+                val techniciansById = allUsers
+                    .filter { it.role == UserRole.TECHNICIAN }
+                    .associateBy { it.uid }
+
+                val techSummaries = buildRealTechnicianSummaries(
+                    sales = allSales,
+                    techniciansById = techniciansById
+                )
+
+                SalesUiState(
+                    isLoading = false,
+                    currentRole = resolvedRole,
+                    hasSales = true,
+                    soldEquipmentCount = soldUnits,
+                    monthlyAverageSales = Money.fromDouble(totalRevenueCop / activeMonths),
+                    monthlyAverageInvestment = Money.fromDouble(totalCostCop / activeMonths),
+                    monthlyAverageReturn = Money.fromDouble(totalProfitCop / activeMonths),
+                    annualMonthlyData = monthlyData,
+                    acquiredProductsCount = acquiredUnits,
+                    soldProductsCount = soldUnits,
+                    technicianSummaries = techSummaries,
+                    recentSoldItems = scopedSales.flatMap { it.toSoldItems() },
+                    errorMessage = null
+                )
+            }.collect { nextState ->
+                _uiState.value = nextState
+            }
         }
     }
 
     fun refresh() {
-        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-        viewModelScope.launch {
-            try {
-                val roiMetrics = getRoiMetrics()
-                val soldItems = getSoldItems()
-                    .catch { emit(emptyList()) }
-                    .first()
-                val monthsCount = roiMetrics.monthlyData.size.coerceAtLeast(1)
+        _uiState.update { it.copy(errorMessage = null) }
+    }
 
-                val avgSalesCop = (roiMetrics.totalRevenue.cents / 100.0) / monthsCount
-                val avgInvestmentCop = (roiMetrics.totalCost.cents / 100.0) / monthsCount
-                val avgReturnCop = (roiMetrics.netProfit.cents / 100.0) / monthsCount
+    private fun buildMonthlyPoints(sales: List<SaleRecord>): List<MonthlyRoiPoint> {
+        val revenueByMonth = DoubleArray(12)
+        val costByMonth = DoubleArray(12)
+        val calendar = Calendar.getInstance()
 
-                val recentSoldUnits = soldItems.sumOf { it.quantitySold }
-                val annualSoldUnits = (recentSoldUnits * 12).coerceAtLeast(recentSoldUnits)
-                val annualAcquiredUnits = (annualSoldUnits * 1.28).toInt().coerceAtLeast(annualSoldUnits)
+        for (sale in sales) {
+            calendar.timeInMillis = if (sale.createdAt > 0L) sale.createdAt else System.currentTimeMillis()
+            val monthIndex = calendar.get(Calendar.MONTH).coerceIn(0, 11)
+            revenueByMonth[monthIndex] += sale.effectiveRevenueCop.toDouble()
+            costByMonth[monthIndex] += sale.effectiveCostCop.toDouble()
+        }
 
-                val realTechnicians = latestRealTechnicians.ifEmpty {
-                    withTimeoutOrNull(TECHNICIANS_LOAD_TIMEOUT_MS) {
-                        userRepository.observeAllUsers()
-                            .catch { emit(emptyList()) }
-                            .firstOrNull()
-                    }.orEmpty()
-                        .filter { it.role == UserRole.TECHNICIAN }
-                        .sortedWith(compareBy<UserProfile> { it.displayName.lowercase() }.thenBy { it.uid })
-                }
-                if (realTechnicians.isNotEmpty()) {
-                    latestRealTechnicians = realTechnicians
-                }
-
-                _uiState.update { state ->
-                    state.copy(
-                        isLoading = false,
-                        soldEquipmentCount = annualSoldUnits,
-                        monthlyAverageSales = Money.fromDouble(avgSalesCop),
-                        monthlyAverageInvestment = Money.fromDouble(avgInvestmentCop),
-                        monthlyAverageReturn = Money.fromDouble(avgReturnCop),
-                        annualMonthlyData = roiMetrics.monthlyData,
-                        acquiredProductsCount = annualAcquiredUnits,
-                        soldProductsCount = annualSoldUnits,
-                        technicianSummaries = buildTechnicianSummaries(realTechnicians),
-                        recentSoldItems = soldItems,
-                        errorMessage = null
-                    )
-                }
-            } catch (e: Exception) {
-                _uiState.update { state ->
-                    state.copy(
-                        isLoading = false,
-                        errorMessage = e.localizedMessage ?: "Error"
-                    )
-                }
-            }
+        return SPANISH_MONTHS.mapIndexed { idx, label ->
+            val rev = revenueByMonth[idx]
+            val cost = costByMonth[idx]
+            MonthlyRoiPoint(
+                monthLabel = label,
+                revenue = Money.fromDouble(rev),
+                cost = Money.fromDouble(cost),
+                profit = Money.fromDouble(rev - cost)
+            )
         }
     }
 
-    /**
-     * Construye resúmenes de inversión vs retorno usando los técnicos reales registrados
-     * en Firebase RTDB (con series analíticas deterministas por técnico hasta disponer
-     * del nodo `sales/`), recurriendo a los 4 técnicos demo solo si RTDB no tiene técnicos.
-     */
-    private fun buildTechnicianSummaries(
-        realTechnicians: List<UserProfile>
+    private fun buildRealTechnicianSummaries(
+        sales: List<SaleRecord>,
+        techniciansById: Map<String, UserProfile>
     ): List<TechnicianSalesSummary> {
-        val demoTemplates = buildDemoTechnicianSummaries()
-        if (realTechnicians.isEmpty()) {
-            return demoTemplates
-        }
+        if (sales.isEmpty()) return emptyList()
+        val calendar = Calendar.getInstance()
+        val grouped = sales.groupBy { it.technicianId.ifBlank { "sin_asignar" } }
 
-        return realTechnicians.mapIndexed { index, tech ->
-            val template = demoTemplates[index % demoTemplates.size]
-            val scaleFactor = if (index < demoTemplates.size) {
-                1.0
-            } else {
-                val hashBucket = ((tech.uid.hashCode().toLong() and 0x7FFFFFFFL) % 41L)
-                0.78 + (hashBucket * 0.01)
+        return grouped.map { (techId, techSales) ->
+            val monthlyInv = DoubleArray(12)
+            val monthlyRet = DoubleArray(12)
+            for (sale in techSales) {
+                calendar.timeInMillis = if (sale.createdAt > 0L) sale.createdAt else System.currentTimeMillis()
+                val monthIdx = calendar.get(Calendar.MONTH).coerceIn(0, 11)
+                monthlyInv[monthIdx] += sale.effectiveCostCop.toDouble()
+                monthlyRet[monthIdx] += sale.effectiveRevenueCop.toDouble()
             }
-            val monthlyInv = template.monthlyInvestmentCop.map { value ->
-                round((value * scaleFactor) / 10_000.0) * 10_000.0
-            }
-            val monthlyRet = template.monthlyReturnCop.map { value ->
-                round((value * scaleFactor) / 10_000.0) * 10_000.0
-            }
-            val unitsAcquired = (template.unitsAcquired * scaleFactor).toInt().coerceAtLeast(10)
-            val unitsSold = (template.unitsSold * scaleFactor).toInt().coerceIn(5, unitsAcquired)
-            val resolvedName = tech.displayName.trim().ifBlank {
-                tech.email.substringBefore("@").ifBlank { tech.uid }
-            }
+            val soldUnits = techSales.sumOf { it.totalUnitsSold }
+            val resolvedName = techniciansById[techId]?.displayName?.takeIf { it.isNotBlank() }
+                ?: techSales.firstNotNullOfOrNull { it.technicianName.takeIf(String::isNotBlank) }
+                ?: "Técnico"
 
             TechnicianSalesSummary(
-                technicianId = tech.uid,
+                technicianId = techId,
                 technicianName = resolvedName,
-                monthlyInvestmentCop = monthlyInv,
-                monthlyReturnCop = monthlyRet,
+                monthlyInvestmentCop = monthlyInv.toList(),
+                monthlyReturnCop = monthlyRet.toList(),
                 totalInvestmentCop = monthlyInv.sum(),
                 totalReturnCop = monthlyRet.sum(),
-                unitsAcquired = unitsAcquired,
-                unitsSold = unitsSold
+                unitsAcquired = soldUnits,
+                unitsSold = soldUnits
             )
-        }
-    }
-
-    /**
-     * Series anuales de respaldo demo (solo cuando Firebase RTDB tiene cero técnicos).
-     */
-    private fun buildDemoTechnicianSummaries(): List<TechnicianSalesSummary> {
-        val tech1Inv = listOf(
-            980_000.0, 1_050_000.0, 1_120_000.0, 1_040_000.0, 1_180_000.0, 1_240_000.0,
-            1_290_000.0, 1_210_000.0, 1_310_000.0, 1_350_000.0, 1_410_000.0, 1_460_000.0
-        )
-        val tech1Ret = listOf(
-            1_420_000.0, 1_540_000.0, 1_650_000.0, 1_510_000.0, 1_760_000.0, 1_850_000.0,
-            1_940_000.0, 1_820_000.0, 1_980_000.0, 2_050_000.0, 2_120_000.0, 2_210_000.0
-        )
-
-        val tech2Inv = listOf(
-            820_000.0, 860_000.0, 910_000.0, 880_000.0, 950_000.0, 990_000.0,
-            1_020_000.0, 970_000.0, 1_050_000.0, 1_080_000.0, 1_120_000.0, 1_150_000.0
-        )
-        val tech2Ret = listOf(
-            1_140_000.0, 1_210_000.0, 1_290_000.0, 1_240_000.0, 1_360_000.0, 1_420_000.0,
-            1_480_000.0, 1_390_000.0, 1_510_000.0, 1_560_000.0, 1_620_000.0, 1_680_000.0
-        )
-
-        val tech3Inv = listOf(
-            640_000.0, 680_000.0, 710_000.0, 690_000.0, 750_000.0, 780_000.0,
-            810_000.0, 770_000.0, 830_000.0, 850_000.0, 890_000.0, 920_000.0
-        )
-        val tech3Ret = listOf(
-            850_000.0, 910_000.0, 960_000.0, 920_000.0, 1_010_000.0, 1_060_000.0,
-            1_120_000.0, 1_050_000.0, 1_150_000.0, 1_180_000.0, 1_230_000.0, 1_290_000.0
-        )
-
-        val tech4Inv = listOf(
-            480_000.0, 510_000.0, 540_000.0, 520_000.0, 560_000.0, 590_000.0,
-            610_000.0, 580_000.0, 630_000.0, 660_000.0, 690_000.0, 720_000.0
-        )
-        val tech4Ret = listOf(
-            620_000.0, 670_000.0, 710_000.0, 680_000.0, 750_000.0, 790_000.0,
-            820_000.0, 780_000.0, 850_000.0, 890_000.0, 940_000.0, 980_000.0
-        )
-
-        return listOf(
-            TechnicianSalesSummary(
-                technicianId = "tech_1",
-                technicianName = "Mateo Vargas",
-                monthlyInvestmentCop = tech1Inv,
-                monthlyReturnCop = tech1Ret,
-                totalInvestmentCop = tech1Inv.sum(),
-                totalReturnCop = tech1Ret.sum(),
-                unitsAcquired = 98,
-                unitsSold = 84
-            ),
-            TechnicianSalesSummary(
-                technicianId = "tech_2",
-                technicianName = "Sofía Mendoza",
-                monthlyInvestmentCop = tech2Inv,
-                monthlyReturnCop = tech2Ret,
-                totalInvestmentCop = tech2Inv.sum(),
-                totalReturnCop = tech2Ret.sum(),
-                unitsAcquired = 82,
-                unitsSold = 69
-            ),
-            TechnicianSalesSummary(
-                technicianId = "tech_3",
-                technicianName = "Julián Herrera",
-                monthlyInvestmentCop = tech3Inv,
-                monthlyReturnCop = tech3Ret,
-                totalInvestmentCop = tech3Inv.sum(),
-                totalReturnCop = tech3Ret.sum(),
-                unitsAcquired = 64,
-                unitsSold = 51
-            ),
-            TechnicianSalesSummary(
-                technicianId = "tech_4",
-                technicianName = "Valentina Rojas",
-                monthlyInvestmentCop = tech4Inv,
-                monthlyReturnCop = tech4Ret,
-                totalInvestmentCop = tech4Inv.sum(),
-                totalReturnCop = tech4Ret.sum(),
-                unitsAcquired = 48,
-                unitsSold = 37
-            )
-        )
+        }.sortedByDescending { it.totalReturnCop }
     }
 
     companion object {
-        private const val TECHNICIANS_LOAD_TIMEOUT_MS = 2_000L
+        private const val OFFLINE_FALLBACK_TIMEOUT_MS = 2_500L
+        private val SPANISH_MONTHS = listOf(
+            "Ene", "Feb", "Mar", "Abr", "May", "Jun",
+            "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"
+        )
     }
 }
 
 data class SalesUiState(
     val isLoading: Boolean = true,
     val currentRole: UserRole = UserRole.TECHNICIAN,
+    val hasSales: Boolean = false,
     val soldEquipmentCount: Int = 0,
     val monthlyAverageSales: Money = Money.ZERO,
     val monthlyAverageInvestment: Money = Money.ZERO,

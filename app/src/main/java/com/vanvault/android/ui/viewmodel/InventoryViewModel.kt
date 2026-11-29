@@ -2,6 +2,8 @@ package com.vanvault.android.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.vanvault.android.data.migration.InventoryMigrationResult
+import com.vanvault.android.data.migration.InventoryOneTimeNormalizer
 import com.vanvault.android.domain.model.Product
 import com.vanvault.android.domain.model.StockStatus
 import com.vanvault.android.domain.model.UserRole
@@ -49,7 +51,8 @@ class InventoryViewModel @Inject constructor(
     private val searchProducts: SearchProductsUseCase,
     private val addProduct: AddProductUseCase,
     private val deleteProduct: DeleteProductUseCase,
-    private val observeUserProfile: ObserveUserProfileUseCase
+    private val observeUserProfile: ObserveUserProfileUseCase,
+    private val inventoryOneTimeNormalizer: InventoryOneTimeNormalizer
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(InventoryUiState())
@@ -77,11 +80,31 @@ class InventoryViewModel @Inject constructor(
         observeUserProfile()
             .catch { /* Mantener rol por defecto (CLIENT) si falla el stream */ }
             .onEach { profile ->
+                val resolvedRole = profile?.role ?: UserRole.CLIENT
                 _uiState.update { state ->
-                    state.copy(currentRole = profile?.role ?: UserRole.CLIENT)
+                    state.copy(currentRole = resolvedRole)
+                }
+                if (resolvedRole.canManageInventory) {
+                    runOneTimeInventoryNormalization()
                 }
             }
             .launchIn(viewModelScope)
+    }
+
+    private fun runOneTimeInventoryNormalization() {
+        viewModelScope.launch {
+            inventoryOneTimeNormalizer.runIfNeeded()
+                .onSuccess { result ->
+                    if (result is InventoryMigrationResult.Executed) {
+                        _effects.tryEmit(
+                            InventoryEffect.MigrationCompleted(
+                                totalProducts = result.totalProducts,
+                                normalizedNamesCount = result.normalizedNamesCount
+                            )
+                        )
+                    }
+                }
+        }
     }
 
     /**
@@ -241,6 +264,10 @@ class InventoryViewModel @Inject constructor(
  */
 sealed interface InventoryEffect {
     data class Deleted(val product: Product) : InventoryEffect
+    data class MigrationCompleted(
+        val totalProducts: Int,
+        val normalizedNamesCount: Int
+    ) : InventoryEffect
 }
 
 /**

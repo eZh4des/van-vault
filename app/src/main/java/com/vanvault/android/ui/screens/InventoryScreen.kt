@@ -166,6 +166,13 @@ fun InventoryScreen(
                         viewModel.onRestoreProduct(effect.product)
                     }
                 }
+                is InventoryEffect.MigrationCompleted -> {
+                    snackbarHostState.showSnackbar(
+                        message = "Inventario normalizado (${effect.normalizedNamesCount} textos) y ${effect.totalProducts} productos actualizados a 10 und.",
+                        withDismissAction = true,
+                        duration = SnackbarDuration.Long
+                    )
+                }
             }
         }
     }

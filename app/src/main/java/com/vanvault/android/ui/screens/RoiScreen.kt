@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Percent
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vanvault.android.domain.model.MonthlyRoiPoint
+import com.vanvault.android.ui.components.EmptyState
 import com.vanvault.android.ui.components.M3TopBarWithBack
 import com.vanvault.android.ui.components.OfflineBanner
 import com.vanvault.android.ui.components.SkeletonMetricCard
@@ -125,7 +127,7 @@ fun RoiScreen(
                 onRetry = viewModel::loadRoi
             )
 
-            if (state.isLoading || state.metrics == null) {
+            if (state.isLoading) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(Dimens.CardGap)
@@ -151,6 +153,17 @@ fun RoiScreen(
                             .height(168.dp)
                     )
                 }
+            } else if (state.metrics == null) {
+                EmptyState(
+                    icon = Icons.Filled.ReceiptLong,
+                    title = strings.noSalesData,
+                    description = if (isEnglish) {
+                        "ROI metrics will be calculated automatically once sales are recorded from the app."
+                    } else {
+                        "Las métricas de ROI se calcularán automáticamente cuando se registren ventas desde la app."
+                    },
+                    scrollable = false
+                )
             } else {
                 val metrics = state.metrics!!
                 val metricItems = listOf(

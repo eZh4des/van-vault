@@ -159,15 +159,26 @@ fun SalesScreen(
                 state.isLoading -> {
                     SalesLoadingSkeleton()
                 }
-                state.errorMessage != null &&
-                    state.annualMonthlyData.isEmpty() &&
-                    state.technicianSummaries.isEmpty() -> {
+                state.errorMessage != null && !state.hasSales -> {
                     EmptyState(
                         icon = Icons.Filled.ErrorOutline,
                         title = strings.loadErrorTitle,
                         description = strings.noSalesData,
                         actionLabel = strings.retry,
                         onAction = viewModel::refresh,
+                        scrollable = true
+                    )
+                }
+                !state.hasSales -> {
+                    val isEnglish = strings == EnglishStrings
+                    EmptyState(
+                        icon = Icons.Filled.ReceiptLong,
+                        title = strings.noSalesData,
+                        description = if (isEnglish) {
+                            "No sales have been recorded from the app yet. Completed services and product sales will appear here automatically."
+                        } else {
+                            "Aún no se ha registrado ninguna venta desde la app. Cuando se completen servicios o ventas de productos, aparecerán aquí automáticamente."
+                        },
                         scrollable = true
                     )
                 }

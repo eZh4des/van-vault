@@ -124,6 +124,7 @@ fun DeleteProductScreen(
                         viewModel.onRestoreProduct(effect.product)
                     }
                 }
+                is InventoryEffect.MigrationCompleted -> Unit
             }
         }
     }

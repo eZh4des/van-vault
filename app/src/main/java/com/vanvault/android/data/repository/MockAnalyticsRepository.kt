@@ -99,66 +99,7 @@ class MockAnalyticsRepository @Inject constructor() {
         emit(getSoldItems())
     }
 
-    suspend fun getSoldItems(): List<SoldItem> {
-        delay(200)
-        return listOf(
-            SoldItem(
-                id = "s1",
-                productId = "p1",
-                productName = "DVR 4CH TURBO 1080p",
-                modelOrBarcode = "DS-7104HGHI-M1",
-                quantitySold = 2,
-                unitPrice = Money.ofCop(165_000),
-                total = Money.ofCop(330_000),
-                buyerLabel = "Cliente #1042",
-                soldAtLabel = "Hoy, 14:32"
-            ),
-            SoldItem(
-                id = "s2",
-                productId = "p2",
-                productName = "Cámara IP 4MP Bullet",
-                modelOrBarcode = "DS-2CD2043G2-I",
-                quantitySold = 4,
-                unitPrice = Money.ofCop(245_000),
-                total = Money.ofCop(980_000),
-                buyerLabel = "Cliente #1039",
-                soldAtLabel = "Hoy, 11:08"
-            ),
-            SoldItem(
-                id = "s3",
-                productId = "p3",
-                productName = "Disco Duro 1TB Surveillance",
-                modelOrBarcode = "WD-Purple-1TB",
-                quantitySold = 1,
-                unitPrice = Money.ofCop(389_000),
-                total = Money.ofCop(389_000),
-                buyerLabel = "Cliente #1035",
-                soldAtLabel = "Ayer, 17:45"
-            ),
-            SoldItem(
-                id = "s4",
-                productId = "p4",
-                productName = "Fuente de poder 12V 10A",
-                modelOrBarcode = "PSU-12V-10A",
-                quantitySold = 6,
-                unitPrice = Money.ofCop(45_000),
-                total = Money.ofCop(270_000),
-                buyerLabel = "Cliente #1031",
-                soldAtLabel = "Ayer, 09:12"
-            ),
-            SoldItem(
-                id = "s5",
-                productId = "p5",
-                productName = "Cable UTP Cat6 305m",
-                modelOrBarcode = "CAT6-305M",
-                quantitySold = 3,
-                unitPrice = Money.ofCop(245_000),
-                total = Money.ofCop(735_000),
-                buyerLabel = "Cliente #1028",
-                soldAtLabel = "22/10/2025"
-            )
-        )
-    }
+    suspend fun getSoldItems(): List<SoldItem> = emptyList()
 
     // -------- ROI --------
 
