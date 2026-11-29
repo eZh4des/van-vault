@@ -1,18 +1,27 @@
 package com.vanvault.android
 
+import android.Manifest
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
@@ -57,6 +66,7 @@ import com.vanvault.android.ui.screens.client.ClientRequestScreen
 import com.vanvault.android.ui.screens.map.MapScreen
 import com.vanvault.android.ui.screens.technician.TechnicianQuoteAndPosScreen
 import com.vanvault.android.ui.theme.VanVaultTheme
+import com.vanvault.android.ui.util.NotificationHelper
 import com.vanvault.android.ui.viewmodel.BillingMode
 import com.vanvault.android.ui.viewmodel.PhoneComplianceViewModel
 import com.vanvault.android.ui.viewmodel.SettingsViewModel
@@ -129,6 +139,28 @@ private fun VanVaultNavHost(
     val showPhoneModal = phoneComplianceState.shouldShowModal &&
         currentRoute != null &&
         currentRoute !in AUTH_ROUTES
+
+    val context = LocalContext.current
+    var hasPromptedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            NotificationHelper.ensureChannel(context)
+        }
+    }
+
+    LaunchedEffect(currentRoute, hasPromptedNotificationPermission) {
+        if (!hasPromptedNotificationPermission &&
+            currentRoute != null &&
+            currentRoute !in AUTH_ROUTES &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !NotificationHelper.hasNotificationPermission(context)
+        ) {
+            hasPromptedNotificationPermission = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     // Si la sesión expira o es revocada mientras se navega en rutas protegidas, redirigir a login.
     DisposableEffect(firebaseAuth, navController) {

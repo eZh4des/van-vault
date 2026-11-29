@@ -96,6 +96,7 @@ class ServiceRepositoryImpl @Inject constructor(
             "quotedTotalCop" to order.quotedTotalCop.coerceAtLeast(0L),
             "quoteNotes" to order.quoteNotes.trim(),
             "completedAt" to order.completedAt.coerceAtLeast(0L),
+            "arrivedNotifiedAt" to order.arrivedNotifiedAt.coerceAtLeast(0L),
             "quoteItems" to order.quoteItems.map { it.toFirebaseMap() },
             "invoiceItems" to order.invoiceItems.map { it.toFirebaseMap() }
         )
@@ -218,6 +219,27 @@ class ServiceRepositoryImpl @Inject constructor(
         Unit
     }.onFailure { if (it is CancellationException) throw it }
 
+    override suspend fun notifyClientArrival(
+        serviceId: String,
+        technicianId: String?,
+        technicianName: String?
+    ): Result<Unit> = runCatching {
+        require(serviceId.isNotBlank()) { "El identificador de servicio es obligatorio" }
+        val ref = database.getReference(SERVICES_PATH).child(serviceId)
+        val updates = linkedMapOf<String, Any>(
+            "status" to ServiceStatus.ARRIVED.key,
+            "arrivedNotifiedAt" to System.currentTimeMillis()
+        )
+        if (!technicianId.isNullOrBlank()) {
+            updates["technicianId"] = technicianId.trim()
+        }
+        if (!technicianName.isNullOrBlank()) {
+            updates["technicianName"] = technicianName.trim()
+        }
+        ref.updateChildren(updates).await()
+        Unit
+    }.onFailure { if (it is CancellationException) throw it }
+
     override suspend fun updateUserLocation(uid: String, lat: Double, lng: Double): Result<Unit> =
         runCatching {
             require(uid.isNotBlank()) { "El UID de usuario es obligatorio" }
@@ -281,7 +303,8 @@ class ServiceRepositoryImpl @Inject constructor(
             laborCostCop = child("laborCostCop").longValue(),
             quotedTotalCop = child("quotedTotalCop").longValue(),
             quoteNotes = child("quoteNotes").stringValue(),
-            completedAt = child("completedAt").longValue()
+            completedAt = child("completedAt").longValue(),
+            arrivedNotifiedAt = child("arrivedNotifiedAt").longValue()
         )
     }
 

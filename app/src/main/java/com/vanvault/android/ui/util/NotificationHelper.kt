@@ -16,7 +16,8 @@ import com.vanvault.android.R
 enum class VanVaultNotificationType {
     PROBLEM_REPORTED,
     TECHNICIAN_ON_WAY,
-    TECHNICIAN_ARRIVED
+    TECHNICIAN_ARRIVED,
+    QUOTE_READY
 }
 
 /**
@@ -74,17 +75,19 @@ object NotificationHelper {
         context: Context,
         type: VanVaultNotificationType,
         title: String,
-        body: String
+        body: String,
+        serviceId: String? = null
     ) {
         if (!hasNotificationPermission(context)) return
 
         ensureChannel(context)
 
+        val notificationId = computeNotificationId(type = type, serviceId = serviceId)
         val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
         val pendingIntent = launchIntent?.let { intent ->
             PendingIntent.getActivity(
                 context,
-                type.ordinal,
+                notificationId,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -105,11 +108,22 @@ object NotificationHelper {
             }
             .build()
 
-        val notificationId = NOTIFICATION_ID_BASE + type.ordinal
         try {
             NotificationManagerCompat.from(context).notify(notificationId, notification)
         } catch (_: SecurityException) {
             // El permiso fue revocado entre la verificación y el despacho.
+        }
+    }
+
+    internal fun computeNotificationId(
+        type: VanVaultNotificationType,
+        serviceId: String? = null
+    ): Int {
+        val trimmedId = serviceId?.trim().orEmpty()
+        return if (trimmedId.isNotEmpty()) {
+            NOTIFICATION_ID_BASE + type.ordinal * 2048 + (trimmedId.hashCode() and 0x3FF) + 1
+        } else {
+            NOTIFICATION_ID_BASE + type.ordinal * 2048
         }
     }
 }

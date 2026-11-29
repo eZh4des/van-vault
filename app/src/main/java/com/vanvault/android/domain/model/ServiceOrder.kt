@@ -144,7 +144,8 @@ data class ServiceOrder(
     val laborCostCop: Long = 0L,
     val quotedTotalCop: Long = 0L,
     val quoteNotes: String = "",
-    val completedAt: Long = 0L
+    val completedAt: Long = 0L,
+    val arrivedNotifiedAt: Long = 0L
 ) {
     val fullAddress: String
         get() = listOf(address.trim(), neighborhood.trim())

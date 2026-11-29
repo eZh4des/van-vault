@@ -1,14 +1,13 @@
 package com.vanvault.android.ui.viewmodel
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.vanvault.android.data.location.LocationService
+import com.vanvault.android.domain.model.ColombianPhoneValidator
 import com.vanvault.android.domain.model.GeoPoint
 import com.vanvault.android.domain.model.ServiceOrder
 import com.vanvault.android.domain.model.ServiceStatus
 import com.vanvault.android.domain.model.UserRole
-import com.vanvault.android.domain.model.UserSettings
 import com.vanvault.android.domain.navigation.AddressGeocoder
 import com.vanvault.android.domain.navigation.CalculatedRoute
 import com.vanvault.android.domain.navigation.GeoMath
@@ -16,11 +15,8 @@ import com.vanvault.android.domain.navigation.InAppNavigationEngine
 import com.vanvault.android.domain.navigation.NavigationSnapshot
 import com.vanvault.android.domain.navigation.RouteProvider
 import com.vanvault.android.domain.repository.ServiceRepository
-import com.vanvault.android.domain.repository.SettingsRepository
 import com.vanvault.android.domain.repository.UserRepository
 import com.vanvault.android.ui.screens.map.MapTileLayer
-import com.vanvault.android.ui.util.NotificationHelper
-import com.vanvault.android.ui.util.VanVaultNotificationType
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -41,8 +37,10 @@ data class MapUiState(
     val isLoading: Boolean = true,
     val isMapReady: Boolean = false,
     val isCalculatingRoute: Boolean = false,
+    val isNotifyingClient: Boolean = false,
     val currentRole: UserRole = UserRole.CLIENT,
     val currentUid: String = "",
+    val currentDisplayName: String = "",
     val activeService: ServiceOrder? = null,
     val availableServices: List<ServiceOrder> = emptyList(),
     val clientLocation: GeoPoint? = null,
@@ -59,13 +57,33 @@ data class MapUiState(
     val followTechnician: Boolean = true,
     val mapError: String? = null,
     val statusMessage: String? = null
-)
+) {
+    val isTechnicianOrAdmin: Boolean
+        get() = currentRole == UserRole.TECHNICIAN || currentRole == UserRole.ADMIN
+
+    val canNotifyClient: Boolean
+        get() = isTechnicianOrAdmin &&
+            activeService != null &&
+            activeService.status != ServiceStatus.ARRIVED &&
+            activeService.status != ServiceStatus.COMPLETED &&
+            activeService.status != ServiceStatus.CANCELLED &&
+            (activeService.status == ServiceStatus.IN_TRANSIT || isTrackingLive) &&
+            !isNotifyingClient
+
+    val isClientNotified: Boolean
+        get() = activeService?.status == ServiceStatus.ARRIVED
+
+    val hasValidClientPhone: Boolean
+        get() = ColombianPhoneValidator.isValid(activeService?.clientPhone)
+
+    val technicianDisplayName: String
+        get() = currentDisplayName.ifBlank { activeService?.technicianName.orEmpty() }
+}
 
 @HiltViewModel
 class MapViewModel @Inject constructor(
     private val serviceRepository: ServiceRepository,
     private val userRepository: UserRepository,
-    private val settingsRepository: SettingsRepository,
     private val locationService: LocationService,
     private val routeProvider: RouteProvider,
     private val addressGeocoder: AddressGeocoder
@@ -101,7 +119,8 @@ class MapViewModel @Inject constructor(
                         _uiState.update {
                             it.copy(
                                 currentRole = profile.role,
-                                currentUid = profile.uid
+                                currentUid = profile.uid,
+                                currentDisplayName = profile.displayName
                             )
                         }
                     }
@@ -165,6 +184,7 @@ class MapViewModel @Inject constructor(
             val isSameService = resolvedOrder != null && _uiState.value.activeService?.id == resolvedOrder.id
 
             if (!isSameService) {
+                stopLiveTracking()
                 routeJob?.cancel()
                 geocodeJob?.cancel()
                 lastGeocodedOrderKey = null
@@ -174,8 +194,11 @@ class MapViewModel @Inject constructor(
             _uiState.update { state ->
                 state.copy(
                     isLoading = false,
+                    isNotifyingClient = if (isSameService) state.isNotifyingClient else false,
+                    isTrackingLive = if (isSameService) state.isTrackingLive else false,
                     currentRole = role,
                     currentUid = uid,
+                    currentDisplayName = currentDisplayName.ifBlank { state.currentDisplayName },
                     activeService = resolvedOrder,
                     clientLocation = directClientLoc ?: if (isSameService) state.clientLocation else null,
                     technicianLocation = if (isSameService) state.technicianLocation else null,
@@ -354,13 +377,12 @@ class MapViewModel @Inject constructor(
         }
     }
 
-    fun onStartOnTheWay(
-        context: Context,
-        notificationTitle: String = DEFAULT_ON_WAY_TITLE,
-        notificationBody: String? = null
-    ) {
-        val order = _uiState.value.activeService ?: return
-        val uid = _uiState.value.currentUid.ifBlank { order.technicianId }
+    fun onStartOnTheWay() {
+        val state = _uiState.value
+        val order = state.activeService ?: return
+        if (!state.isTechnicianOrAdmin) return
+
+        val uid = state.currentUid.ifBlank { order.technicianId }
         val techName = currentDisplayName.ifBlank { order.technicianName }
         val updatedOrder = order.copy(
             status = ServiceStatus.IN_TRANSIT,
@@ -377,29 +399,7 @@ class MapViewModel @Inject constructor(
             )
         }
 
-        val resolvedBody = notificationBody ?: buildString {
-            append(DEFAULT_ON_WAY_BODY)
-            val fullAddr = order.fullAddress
-            if (fullAddr.isNotBlank()) {
-                append(" · ")
-                append(fullAddr)
-            }
-        }
-        val appContext = context.applicationContext
-
         viewModelScope.launch {
-            val prefs = settingsRepository.settings
-                .catch { emit(UserSettings()) }
-                .firstOrNull()
-            if (prefs?.isNotificationsEnabled != false && prefs?.notifyTechOnWay != false) {
-                NotificationHelper.showNotification(
-                    context = appContext,
-                    type = VanVaultNotificationType.TECHNICIAN_ON_WAY,
-                    title = notificationTitle,
-                    body = resolvedBody
-                )
-            }
-
             val result = serviceRepository.updateServiceStatus(
                 serviceId = order.id,
                 status = ServiceStatus.IN_TRANSIT,
@@ -516,52 +516,53 @@ class MapViewModel @Inject constructor(
         }
     }
 
-    fun onMarkArrived(
-        context: Context,
-        notificationTitle: String = DEFAULT_ARRIVED_TITLE,
-        notificationBody: String? = null
-    ) {
-        val order = _uiState.value.activeService ?: return
+    fun onNotifyClientArrival(successMessage: String = DEFAULT_CLIENT_NOTIFIED_MSG) {
+        val state = _uiState.value
+        val order = state.activeService ?: return
+        if (!state.isTechnicianOrAdmin) return
+        if (state.isNotifyingClient || order.status == ServiceStatus.ARRIVED) return
+
         stopLiveTracking()
+
+        val uid = state.currentUid.ifBlank { order.technicianId }
+        val techName = currentDisplayName.ifBlank { order.technicianName }
 
         _uiState.update {
             it.copy(
-                activeService = order.copy(status = ServiceStatus.ARRIVED),
+                isNotifyingClient = true,
                 isTrackingLive = false,
                 mapError = null
             )
         }
 
-        val resolvedBody = notificationBody ?: buildString {
-            append(DEFAULT_ARRIVED_BODY)
-            val fullAddr = order.fullAddress
-            if (fullAddr.isNotBlank()) {
-                append(" · ")
-                append(fullAddr)
-            }
-        }
-        val appContext = context.applicationContext
-
         viewModelScope.launch {
-            val prefs = settingsRepository.settings
-                .catch { emit(UserSettings()) }
-                .firstOrNull()
-            if (prefs?.isNotificationsEnabled != false && prefs?.notifyTechArrived != false) {
-                NotificationHelper.showNotification(
-                    context = appContext,
-                    type = VanVaultNotificationType.TECHNICIAN_ARRIVED,
-                    title = notificationTitle,
-                    body = resolvedBody
-                )
-            }
-
-            val result = serviceRepository.updateServiceStatus(
+            val result = serviceRepository.notifyClientArrival(
                 serviceId = order.id,
-                status = ServiceStatus.ARRIVED
+                technicianId = uid.takeIf { it.isNotBlank() },
+                technicianName = techName.takeIf { it.isNotBlank() }
             )
-            result.onFailure { error ->
+            result.onSuccess {
+                val now = System.currentTimeMillis()
+                _uiState.update { current ->
+                    val latestOrder = current.activeService ?: order
+                    current.copy(
+                        activeService = latestOrder.copy(
+                            status = ServiceStatus.ARRIVED,
+                            technicianId = uid.ifBlank { latestOrder.technicianId },
+                            technicianName = techName.ifBlank { latestOrder.technicianName },
+                            arrivedNotifiedAt = now
+                        ),
+                        isNotifyingClient = false,
+                        isTrackingLive = false,
+                        statusMessage = successMessage
+                    )
+                }
+            }.onFailure { error ->
                 _uiState.update {
-                    it.copy(statusMessage = error.localizedMessage ?: DEFAULT_STATUS_UPDATE_ERROR)
+                    it.copy(
+                        isNotifyingClient = false,
+                        statusMessage = error.localizedMessage ?: DEFAULT_STATUS_UPDATE_ERROR
+                    )
                 }
             }
         }
@@ -725,6 +726,12 @@ class MapViewModel @Inject constructor(
         }
     }
 
+    fun onReportMessage(message: String) {
+        if (message.isNotBlank()) {
+            _uiState.update { it.copy(statusMessage = message) }
+        }
+    }
+
     fun onClearMessage() {
         _uiState.update { it.copy(statusMessage = null, mapError = null) }
     }
@@ -814,10 +821,7 @@ class MapViewModel @Inject constructor(
         private const val LIVE_TRACKING_INTERVAL_MS = 4_000L
         private const val SERVICES_LOAD_TIMEOUT_MS = 4_000L
 
-        private const val DEFAULT_ON_WAY_TITLE = "Técnico en camino"
-        private const val DEFAULT_ON_WAY_BODY = "El técnico asignado ya se dirige a tu ubicación."
-        private const val DEFAULT_ARRIVED_TITLE = "El técnico ha llegado"
-        private const val DEFAULT_ARRIVED_BODY = "Tu técnico asignado se encuentra en el punto de servicio."
+        private const val DEFAULT_CLIENT_NOTIFIED_MSG = "Cliente notificado de tu llegada"
         private const val DEFAULT_STATUS_UPDATE_ERROR = "No se pudo sincronizar el estado del servicio."
 
         private fun secondsToDisplayMinutes(seconds: Double): Int {

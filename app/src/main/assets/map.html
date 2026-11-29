@@ -72,6 +72,11 @@
       margin: 12px !important;
     }
 
+    /* Lift bottom-left zoom controls cleanly above the technician map overlay action bar */
+    .leaflet-bottom.leaflet-left .leaflet-control-zoom {
+      margin-bottom: 86px !important;
+    }
+
     .leaflet-control-zoom a {
       width: 48px !important;
       height: 48px !important;
@@ -263,7 +268,7 @@
     /* Offline / tile-error resilient banner (WCAG Item 12 & Item 19) */
     #map-status-banner {
       position: fixed;
-      bottom: 16px;
+      bottom: 84px;
       left: 50%;
       transform: translateX(-50%);
       z-index: 1200;
@@ -754,7 +759,7 @@
           } else {
             map.fitBounds(bounds, {
               paddingTopLeft: [48, 96],
-              paddingBottomRight: [56, 64],
+              paddingBottomRight: [56, 96],
               maxZoom: 17,
               animate: !prefersReducedMotion
             });

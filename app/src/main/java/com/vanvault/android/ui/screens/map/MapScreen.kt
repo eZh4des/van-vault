@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,9 +35,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
@@ -49,6 +52,7 @@ import androidx.compose.material.icons.filled.LocationOff
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RoundaboutRight
@@ -125,7 +129,6 @@ import com.google.accompanist.permissions.rememberMultiplePermissionsState
 import com.vanvault.android.domain.model.GeoPoint
 import com.vanvault.android.domain.model.ServiceOrder
 import com.vanvault.android.domain.model.ServiceStatus
-import com.vanvault.android.domain.model.UserRole
 import com.vanvault.android.domain.navigation.ManeuverDirection
 import com.vanvault.android.domain.navigation.NavigationPhase
 import com.vanvault.android.domain.navigation.NavigationSnapshot
@@ -143,6 +146,8 @@ import com.vanvault.android.ui.theme.onWarningContainerColor
 import com.vanvault.android.ui.theme.successColor
 import com.vanvault.android.ui.theme.successContainerColor
 import com.vanvault.android.ui.theme.warningContainerColor
+import com.vanvault.android.ui.util.WhatsAppContactHelper
+import com.vanvault.android.ui.util.WhatsAppLaunchResult
 import com.vanvault.android.ui.util.rememberIsOnline
 import com.vanvault.android.ui.viewmodel.MapUiState
 import com.vanvault.android.ui.viewmodel.MapViewModel
@@ -571,12 +576,21 @@ fun MapScreen(
                 }
 
                 // Bottom-End Stacked Accessible 48dp Controls: Fit Full Route + Center On Me
+                val activeOrder = state.activeService
+                val showTechMapActions = state.isTechnicianOrAdmin &&
+                    activeOrder != null &&
+                    activeOrder.status != ServiceStatus.COMPLETED &&
+                    activeOrder.status != ServiceStatus.CANCELLED
+
                 val recenterTarget = state.technicianLocation ?: state.clientLocation
                 if (state.isMapReady && recenterTarget != null) {
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(end = Dimens.CardGap, bottom = 28.dp),
+                            .padding(
+                                end = Dimens.CardGap,
+                                bottom = if (showTechMapActions) 86.dp else 28.dp
+                            ),
                         verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap),
                         horizontalAlignment = Alignment.End
                     ) {
@@ -632,6 +646,45 @@ fun MapScreen(
                         }
                     }
                 }
+
+                // Bottom-Center Technician Quick Actions Overlay: WhatsApp Contact + Arrival Notification
+                if (showTechMapActions && activeOrder != null) {
+                    TechnicianMapBottomOverlay(
+                        state = state,
+                        strings = strings,
+                        isEnglish = isEnglish,
+                        onContactClient = {
+                            val result = WhatsAppContactHelper.openWhatsAppChat(
+                                context = context,
+                                rawPhone = activeOrder.clientPhone,
+                                clientName = activeOrder.clientName,
+                                technicianName = state.currentDisplayName.ifBlank { activeOrder.technicianName },
+                                address = activeOrder.fullAddress,
+                                isEnglish = isEnglish
+                            )
+                            when (result) {
+                                WhatsAppLaunchResult.OPENED -> Unit
+                                WhatsAppLaunchResult.INVALID_PHONE -> {
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(strings.clientPhoneMissingToast)
+                                    }
+                                }
+                                WhatsAppLaunchResult.NO_APP_AVAILABLE -> {
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(strings.whatsappUnavailableToast)
+                                    }
+                                }
+                            }
+                        },
+                        onNotifyClientArrival = {
+                            viewModel.onNotifyClientArrival(strings.clientNotifiedToast)
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 10.dp, bottom = 18.dp)
+                    )
+                }
             }
 
             // 6. Role-aware Bottom Action Panel (100% In-App Navigation)
@@ -641,32 +694,7 @@ fun MapScreen(
                 isEnglish = isEnglish,
                 isLargeFont = isLargeFont,
                 showBackAction = !showBottomBar,
-                onStartOnTheWay = {
-                    val orderAddress = state.activeService?.fullAddress.orEmpty()
-                    val body = if (orderAddress.isNotBlank()) {
-                        "${strings.notifTechOnWayDesc} · $orderAddress"
-                    } else {
-                        strings.notifTechOnWayDesc
-                    }
-                    viewModel.onStartOnTheWay(
-                        context = context,
-                        notificationTitle = strings.notifTechOnWayTitle,
-                        notificationBody = body
-                    )
-                },
-                onMarkArrived = {
-                    val orderAddress = state.activeService?.fullAddress.orEmpty()
-                    val body = if (orderAddress.isNotBlank()) {
-                        "${strings.notifTechArrivedDesc} · $orderAddress"
-                    } else {
-                        strings.notifTechArrivedDesc
-                    }
-                    viewModel.onMarkArrived(
-                        context = context,
-                        notificationTitle = strings.notifTechArrivedTitle,
-                        notificationBody = body
-                    )
-                },
+                onStartOnTheWay = { viewModel.onStartOnTheWay() },
                 onRequestCompleteJob = { showCompleteConfirmDialog = true },
                 onToggleFollow = { viewModel.onToggleFollow() },
                 onTraceInAppRoute = traceInAppRoute,
@@ -1270,6 +1298,205 @@ private fun MapErrorBanner(
     }
 }
 
+@Composable
+private fun TechnicianMapBottomOverlay(
+    state: MapUiState,
+    strings: AppStrings,
+    isEnglish: Boolean,
+    onContactClient: () -> Unit,
+    onNotifyClientArrival: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val pillShape = RoundedCornerShape(14.dp)
+    val pillPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+    val whatsappGreen = Color(0xFF15803D)
+
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Bottom-Left: Contactar con el cliente (WhatsApp directo)
+        Button(
+            onClick = onContactClient,
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = Dimens.MinTouchTarget)
+                .semantics {
+                    if (!state.hasValidClientPhone) {
+                        stateDescription = strings.clientPhoneMissingToast
+                    }
+                },
+            shape = pillShape,
+            contentPadding = pillPadding,
+            elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
+            border = if (state.hasValidClientPhone) {
+                null
+            } else {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            },
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (state.hasValidClientPhone) {
+                    whatsappGreen
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+                contentColor = if (state.hasValidClientPhone) {
+                    Color.White
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Chat,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = strings.contactClientButton,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        // Bottom-Right: Notificar al cliente (3 estados: Notificado / Activo / En espera de inicio de ruta)
+        when {
+            state.isClientNotified -> {
+                Button(
+                    onClick = {},
+                    enabled = false,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = Dimens.MinTouchTarget)
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                            stateDescription = strings.clientNotifiedLabel
+                        },
+                    shape = pillShape,
+                    contentPadding = pillPadding,
+                    elevation = ButtonDefaults.buttonElevation(
+                        defaultElevation = 4.dp,
+                        disabledElevation = 2.dp
+                    ),
+                    border = BorderStroke(1.5.dp, MaterialTheme.successColor),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.successContainerColor,
+                        contentColor = MaterialTheme.onSuccessContainerColor,
+                        disabledContainerColor = MaterialTheme.successContainerColor,
+                        disabledContentColor = MaterialTheme.onSuccessContainerColor
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = strings.clientNotifiedLabel,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            state.canNotifyClient || state.isNotifyingClient -> {
+                Button(
+                    onClick = onNotifyClientArrival,
+                    enabled = state.canNotifyClient,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = Dimens.MinTouchTarget),
+                    shape = pillShape,
+                    contentPadding = pillPadding,
+                    elevation = ButtonDefaults.buttonElevation(
+                        defaultElevation = 4.dp,
+                        disabledElevation = 4.dp
+                    ),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                        disabledContentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) {
+                    if (state.isNotifyingClient) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.NotificationsActive,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = strings.notifyClientButton,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            else -> {
+                Button(
+                    onClick = {},
+                    enabled = false,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = Dimens.MinTouchTarget)
+                        .semantics {
+                            stateDescription = if (isEnglish) {
+                                "Available after starting On the way"
+                            } else {
+                                "Disponible al iniciar En camino"
+                            }
+                        },
+                    shape = pillShape,
+                    contentPadding = pillPadding,
+                    elevation = ButtonDefaults.buttonElevation(
+                        defaultElevation = 4.dp,
+                        disabledElevation = 2.dp
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.94f),
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.NotificationsActive,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = strings.notifyClientButton,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MapBottomActionPanel(
@@ -1279,7 +1506,6 @@ private fun MapBottomActionPanel(
     isLargeFont: Boolean,
     showBackAction: Boolean,
     onStartOnTheWay: () -> Unit,
-    onMarkArrived: () -> Unit,
     onRequestCompleteJob: () -> Unit,
     onToggleFollow: () -> Unit,
     onTraceInAppRoute: () -> Unit,
@@ -1304,7 +1530,7 @@ private fun MapBottomActionPanel(
                 .padding(Dimens.CardPadding),
             verticalArrangement = Arrangement.spacedBy(Dimens.CardGap)
         ) {
-            if (state.currentRole == UserRole.TECHNICIAN || state.currentRole == UserRole.ADMIN) {
+            if (state.isTechnicianOrAdmin) {
                 // Technician / Admin Action Panel
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -1414,45 +1640,62 @@ private fun MapBottomActionPanel(
                         }
 
                         state.isTrackingLive || status == ServiceStatus.IN_TRANSIT -> {
-                            Button(
-                                onClick = onMarkArrived,
-                                modifier = primaryBtnModifier
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.WhereToVote,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(Dimens.ItemGap))
-                                Text(
-                                    text = strings.arrivedButton,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                            val followSemantics = Modifier.semantics {
+                                stateDescription = if (state.followTechnician) {
+                                    if (isEnglish) "Following active" else "Seguimiento activado"
+                                } else {
+                                    if (isEnglish) "Following paused" else "Seguimiento pausado"
+                                }
+                            }
+
+                            if (state.followTechnician) {
+                                FilledTonalButton(
+                                    onClick = onToggleFollow,
+                                    modifier = primaryBtnModifier.then(followSemantics)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.GpsFixed,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(Dimens.ItemGap))
+                                    Text(
+                                        text = if (isEnglish) "Follow" else "Seguir",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = onToggleFollow,
+                                    modifier = primaryBtnModifier.then(followSemantics)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.GpsNotFixed,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(Dimens.ItemGap))
+                                    Text(
+                                        text = if (isEnglish) "Follow" else "Seguir",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
 
                             OutlinedButton(
-                                onClick = onToggleFollow,
-                                modifier = secondaryBtnModifier.semantics {
-                                    stateDescription = if (state.followTechnician) {
-                                        if (isEnglish) "Following active" else "Seguimiento activado"
-                                    } else {
-                                        if (isEnglish) "Following paused" else "Seguimiento pausado"
-                                    }
-                                }
+                                onClick = onTraceInAppRoute,
+                                modifier = secondaryBtnModifier
                             ) {
                                 Icon(
-                                    imageVector = if (state.followTechnician) {
-                                        Icons.Filled.GpsFixed
-                                    } else {
-                                        Icons.Filled.GpsNotFixed
-                                    },
+                                    imageVector = Icons.Filled.Route,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(Dimens.MicroGap))
                                 Text(
-                                    text = if (isEnglish) "Follow" else "Seguir",
+                                    text = if (isEnglish) "Trace route" else "Trazar ruta",
                                     style = MaterialTheme.typography.labelLarge
                                 )
                             }
@@ -1496,6 +1739,48 @@ private fun MapBottomActionPanel(
                 }
             } else {
                 // Client Live Tracking Panel
+                if (order?.status == ServiceStatus.ARRIVED) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics(mergeDescendants = true) {
+                                liveRegion = LiveRegionMode.Polite
+                            },
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.successContainerColor,
+                        contentColor = MaterialTheme.onSuccessContainerColor,
+                        border = BorderStroke(1.5.dp, MaterialTheme.successColor)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = Dimens.CardGap, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Dimens.CardGap)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsActive,
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = strings.clientArrivalBannerTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = strings.clientArrivalBannerDesc,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                }
+
                 val technicianName = order?.technicianName?.takeIf { it.isNotBlank() }
                     ?: if (isEnglish) "Pending assignment" else "Por asignar"
 

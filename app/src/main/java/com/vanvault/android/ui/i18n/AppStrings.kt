@@ -221,6 +221,14 @@ data class AppStrings(
     val grantLocationPermission: String,
     val calculatingRoute: String,
     val mapOfflineMessage: String,
+    val contactClientButton: String,
+    val notifyClientButton: String,
+    val clientNotifiedLabel: String,
+    val clientNotifiedToast: String,
+    val clientPhoneMissingToast: String,
+    val whatsappUnavailableToast: String,
+    val clientArrivalBannerTitle: String,
+    val clientArrivalBannerDesc: String,
 
     // Available & Scanner
     val availableTitle: String,
@@ -448,6 +456,14 @@ val SpanishStrings = AppStrings(
     grantLocationPermission = "Conceder permiso de ubicación",
     calculatingRoute = "Calculando ruta...",
     mapOfflineMessage = "Sin conexión. Conéctate a internet para actualizar el mapa y la ruta.",
+    contactClientButton = "Contactar con el cliente",
+    notifyClientButton = "Notificar al cliente",
+    clientNotifiedLabel = "Cliente notificado",
+    clientNotifiedToast = "Cliente notificado de tu llegada",
+    clientPhoneMissingToast = "El cliente no tiene un celular colombiano válido registrado",
+    whatsappUnavailableToast = "No se encontró WhatsApp ni un navegador para abrir el chat",
+    clientArrivalBannerTitle = "¡Tu técnico ha llegado!",
+    clientArrivalBannerDesc = "El técnico ya se encuentra en el punto de servicio.",
 
     // Available & Scanner
     availableTitle = "Disponibles",
@@ -675,6 +691,14 @@ val EnglishStrings = AppStrings(
     grantLocationPermission = "Grant location permission",
     calculatingRoute = "Calculating route...",
     mapOfflineMessage = "Offline. Connect to the internet to refresh the map and route.",
+    contactClientButton = "Contact client",
+    notifyClientButton = "Notify client",
+    clientNotifiedLabel = "Client notified",
+    clientNotifiedToast = "Client notified of your arrival",
+    clientPhoneMissingToast = "The client does not have a valid Colombian mobile number registered",
+    whatsappUnavailableToast = "WhatsApp or a browser is not available to open the chat",
+    clientArrivalBannerTitle = "Your technician has arrived!",
+    clientArrivalBannerDesc = "The technician is now at your service location.",
 
     // Available & Scanner
     availableTitle = "Available",

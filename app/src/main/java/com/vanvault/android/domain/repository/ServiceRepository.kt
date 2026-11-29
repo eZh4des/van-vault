@@ -75,6 +75,16 @@ interface ServiceRepository {
         technicianName: String? = null
     ): Result<Unit>
 
+    /**
+     * Marca la orden como [ServiceStatus.ARRIVED] y actualiza `arrivedNotifiedAt`
+     * para notificar al cliente la llegada del técnico (incluso en re-notificaciones).
+     */
+    suspend fun notifyClientArrival(
+        serviceId: String,
+        technicianId: String? = null,
+        technicianName: String? = null
+    ): Result<Unit>
+
     /** Persiste la ubicación GPS actual del usuario en `users/{uid}/location`. */
     suspend fun updateUserLocation(uid: String, lat: Double, lng: Double): Result<Unit>
 
