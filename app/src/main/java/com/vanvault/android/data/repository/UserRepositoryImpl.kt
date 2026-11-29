@@ -11,8 +11,10 @@ import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
+import com.vanvault.android.domain.model.ColombianPhoneValidator
 import com.vanvault.android.domain.model.UserProfile
 import com.vanvault.android.domain.model.UserRole
+import com.vanvault.android.domain.repository.UserPhoneSnapshot
 import com.vanvault.android.domain.repository.UserRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.channels.awaitClose
@@ -151,6 +153,12 @@ class UserRepositoryImpl @Inject constructor(
         phone: String?,
         role: UserRole
     ): Result<UserProfile> = runCatching {
+        val cleanPhone = ColombianPhoneValidator.normalizeOrNull(phone)
+            ?: throw IllegalArgumentException(
+                ColombianPhoneValidator.validateErrorMessage(phone)
+                    ?: "Teléfono colombiano inválido"
+            )
+
         val authResult = auth.createUserWithEmailAndPassword(email, password).await()
         val user = authResult.user ?: throw IllegalStateException("Auth devolvió user null")
 
@@ -163,7 +171,7 @@ class UserRepositoryImpl @Inject constructor(
         val updates = mapOf<String, Any>(
             "name" to displayName,
             "email" to email,
-            "phone" to (phone ?: ""),
+            "phone" to cleanPhone,
             "role" to role.key,
             "createdAt" to now,
             "createdBy" to "self",
@@ -183,7 +191,7 @@ class UserRepositoryImpl @Inject constructor(
             uid = user.uid,
             displayName = displayName,
             email = email,
-            phone = phone?.takeIf { it.isNotBlank() },
+            phone = cleanPhone,
             isEmailVerified = user.isEmailVerified,
             role = role,
             createdBy = "self",
@@ -219,9 +227,14 @@ class UserRepositoryImpl @Inject constructor(
 
     override suspend fun updateProfile(displayName: String, phone: String?): Result<Unit> = runCatching {
         val user = auth.currentUser ?: throw IllegalStateException("No hay sesión activa")
-        val updates = mapOf(
+        val cleanPhone = ColombianPhoneValidator.normalizeOrNull(phone)
+            ?: throw IllegalArgumentException(
+                ColombianPhoneValidator.validateErrorMessage(phone)
+                    ?: "Teléfono colombiano inválido"
+            )
+        val updates = mapOf<String, Any>(
             "name" to displayName,
-            "phone" to (phone ?: "")
+            "phone" to cleanPhone
         )
         database.getReference(USER_PATH).child(user.uid).updateChildren(updates).await()
         val profileUpdates = UserProfileChangeRequest.Builder()
@@ -320,7 +333,11 @@ class UserRepositoryImpl @Inject constructor(
 
         val cleanName = name.trim()
         val normalizedEmail = email.trim().lowercase()
-        val cleanPhone = phone?.trim().orEmpty()
+        val cleanPhone = ColombianPhoneValidator.normalizeOrNull(phone)
+            ?: throw IllegalArgumentException(
+                ColombianPhoneValidator.validateErrorMessage(phone)
+                    ?: "Teléfono colombiano inválido"
+            )
         require(cleanName.length >= 2) { "Ingresa un nombre válido." }
         require(normalizedEmail.contains("@")) { "Ingresa un correo electrónico válido." }
         require(role == UserRole.TECHNICIAN || role == UserRole.ADMIN) {
@@ -357,8 +374,8 @@ class UserRepositoryImpl @Inject constructor(
             )
 
             try {
-                // Escrito con la sesión principal del administrador (protegido por database.rules.json)
-                database.getReference(USER_PATH).child(newUid).setValue(userData).await()
+                // Escrito con updateChildren para evaluar las reglas .write granulares por campo en /users/$uid/*
+                database.getReference(USER_PATH).child(newUid).updateChildren(userData).await()
             } catch (dbError: Exception) {
                 // Rollback del usuario Auth recién creado si RTDB rechaza la escritura
                 runCatching { newUser.delete().await() }
@@ -382,6 +399,12 @@ class UserRepositoryImpl @Inject constructor(
         val caller = auth.currentUser ?: throw IllegalStateException("No hay sesión activa")
         requireAdminCaller(caller)
 
+        val cleanPhone = ColombianPhoneValidator.normalizeOrNull(phone)
+            ?: throw IllegalArgumentException(
+                ColombianPhoneValidator.validateErrorMessage(phone)
+                    ?: "Teléfono colombiano inválido"
+            )
+
         val superAdminUid = database.getReference(SUPER_ADMIN_PATH).get().await().readSuperAdminUid()
         if (uid == superAdminUid && caller.uid != superAdminUid) {
             throw SecurityException("Solo el Super Administrador puede modificar su propia cuenta.")
@@ -392,7 +415,7 @@ class UserRepositoryImpl @Inject constructor(
 
         val rtdbUpdates = mapOf<String, Any>(
             "name" to name.trim(),
-            "phone" to phone?.trim().orEmpty(),
+            "phone" to cleanPhone,
             "role" to role.key
         )
         database.getReference(USER_PATH).child(uid).updateChildren(rtdbUpdates).await()
@@ -549,6 +572,92 @@ class UserRepositoryImpl @Inject constructor(
             }
         })
         awaitClose { ref.removeEventListener(listener) }
+    }
+
+    override fun observeCurrentUserPhoneSnapshot(): Flow<UserPhoneSnapshot> = channelFlow {
+        var activeUid: String? = null
+        var activeProfileListener: ValueEventListener? = null
+
+        fun detachProfileListener() {
+            val uid = activeUid
+            val listener = activeProfileListener
+            if (uid != null && listener != null) {
+                database.getReference(USER_PATH).child(uid).removeEventListener(listener)
+            }
+            activeUid = null
+            activeProfileListener = null
+        }
+
+        val authListener = AuthStateListener { firebaseAuth ->
+            val user = firebaseAuth.currentUser
+            if (user == null) {
+                detachProfileListener()
+                trySend(UserPhoneSnapshot.SignedOut)
+            } else {
+                if (activeUid == user.uid && activeProfileListener != null) {
+                    return@AuthStateListener
+                }
+                detachProfileListener()
+                activeUid = user.uid
+                trySend(UserPhoneSnapshot.Loading)
+
+                val profileRef = database.getReference(USER_PATH).child(user.uid)
+                val valueListener = profileRef.addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        if (activeUid != user.uid) return
+                        val isDeleted = (snapshot.child("deleted").value as? Boolean) == true
+                        val isActive = (snapshot.child("isActive").value as? Boolean) ?: true
+                        if (isDeleted || !isActive) {
+                            trySend(UserPhoneSnapshot.SignedOut)
+                            return
+                        }
+                        val email = user.email.orEmpty()
+                        val rtdbName = (snapshot.child("name").value as? String)?.takeIf { it.isNotBlank() }
+                        val displayName = rtdbName
+                            ?: user.displayName?.takeIf { it.isNotBlank() }
+                            ?: email.substringBefore("@").ifBlank { "Usuario" }
+                        val phone = (snapshot.child("phone").value as? String)?.takeIf { it.isNotBlank() }
+                        trySend(
+                            UserPhoneSnapshot.Loaded(
+                                uid = user.uid,
+                                displayName = displayName,
+                                phone = phone
+                            )
+                        )
+                    }
+
+                    override fun onCancelled(error: DatabaseError) {
+                        // Evita emitir Loaded con phone = null ante error/cancelación de RTDB
+                    }
+                })
+                activeProfileListener = valueListener
+            }
+        }
+
+        auth.addAuthStateListener(authListener)
+        awaitClose {
+            auth.removeAuthStateListener(authListener)
+            detachProfileListener()
+        }
+    }
+
+    override suspend fun updateCurrentUserPhone(
+        uid: String,
+        normalizedPhone: String
+    ): Result<Unit> = runCatching {
+        val cleanPhone = ColombianPhoneValidator.normalizeOrNull(normalizedPhone)
+            ?: throw IllegalArgumentException(
+                ColombianPhoneValidator.validateErrorMessage(normalizedPhone)
+                    ?: "Teléfono colombiano inválido"
+            )
+        val user = auth.currentUser ?: throw IllegalStateException("No hay sesión activa")
+        require(user.uid == uid) { "Solo puedes actualizar tu propio número de teléfono." }
+
+        database.getReference(USER_PATH)
+            .child(uid)
+            .updateChildren(mapOf<String, Any>("phone" to cleanPhone))
+            .await()
+        Unit
     }
 
     private suspend fun requireAdminCaller(caller: FirebaseUser) {

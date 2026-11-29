@@ -1,5 +1,6 @@
 package com.vanvault.android.domain.usecase
 
+import com.vanvault.android.domain.model.ColombianPhoneValidator
 import com.vanvault.android.domain.model.UserProfile
 import com.vanvault.android.domain.repository.UserRepository
 import javax.inject.Inject
@@ -57,6 +58,13 @@ class RegisterUseCase @Inject constructor(
             ))
         }
 
+        val phoneError = ColombianPhoneValidator.validateErrorMessage(phone)
+        if (phoneError != null) {
+            return Result.failure(IllegalArgumentException(phoneError))
+        }
+        val normalizedPhone = ColombianPhoneValidator.normalizeOrNull(phone)
+            ?: return Result.failure(IllegalArgumentException("Teléfono colombiano inválido"))
+
         // Asignar rol segun la regla de negocio:
         //  - alex.daniel50904@gmail.com -> ADMIN
         //  - cualquier otro -> CLIENT
@@ -67,7 +75,7 @@ class RegisterUseCase @Inject constructor(
             email = vEmail,
             password = password,
             displayName = vName,
-            phone = phone?.trim()?.takeIf { it.isNotBlank() },
+            phone = normalizedPhone,
             role = assignedRole
         )
     }

@@ -19,10 +19,14 @@ import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.google.firebase.auth.FirebaseAuth
+import com.vanvault.android.domain.model.ServiceRequestType
+import com.vanvault.android.ui.components.MissingColombianPhoneDialog
 import com.vanvault.android.ui.components.NavItem
+import com.vanvault.android.ui.i18n.EnglishStrings
 import com.vanvault.android.ui.i18n.LocalAppStrings
 import com.vanvault.android.ui.i18n.stringsFor
 import com.vanvault.android.ui.screens.AccountDetailsScreen
@@ -49,8 +53,12 @@ import com.vanvault.android.ui.screens.SoldScreen
 import com.vanvault.android.ui.screens.admin.CreateUserScreen
 import com.vanvault.android.ui.screens.admin.TransferSuperAdminScreen
 import com.vanvault.android.ui.screens.admin.UserManagementScreen
+import com.vanvault.android.ui.screens.client.ClientRequestScreen
 import com.vanvault.android.ui.screens.map.MapScreen
+import com.vanvault.android.ui.screens.technician.TechnicianQuoteAndPosScreen
 import com.vanvault.android.ui.theme.VanVaultTheme
+import com.vanvault.android.ui.viewmodel.BillingMode
+import com.vanvault.android.ui.viewmodel.PhoneComplianceViewModel
 import com.vanvault.android.ui.viewmodel.SettingsViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -114,6 +122,14 @@ private fun VanVaultNavHost(
     settingsViewModel: SettingsViewModel,
     firebaseAuth: FirebaseAuth
 ) {
+    val phoneComplianceViewModel: PhoneComplianceViewModel = hiltViewModel()
+    val phoneComplianceState by phoneComplianceViewModel.uiState.collectAsStateWithLifecycle()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+    val showPhoneModal = phoneComplianceState.shouldShowModal &&
+        currentRoute != null &&
+        currentRoute !in AUTH_ROUTES
+
     // Si la sesión expira o es revocada mientras se navega en rutas protegidas, redirigir a login.
     DisposableEffect(firebaseAuth, navController) {
         val authListener = FirebaseAuth.AuthStateListener { auth ->
@@ -200,12 +216,58 @@ private fun VanVaultNavHost(
                         navController.navigate("map")
                     }
                 },
+                onOpenClientRequest = { requestType ->
+                    navController.navigate("client_request/${requestType.key}")
+                },
+                onOpenTechQuote = { serviceId ->
+                    navController.navigate("tech_quote/${Uri.encode(serviceId)}")
+                },
+                onOpenTechPos = { serviceId ->
+                    navController.navigate("tech_pos/${Uri.encode(serviceId)}")
+                },
                 onOpenUserManagement = { navController.navigate("user_management") },
                 onOpenCreateUser = { navController.navigate("create_user") },
                 onOpenTransferSuperAdmin = { navController.navigate("transfer_super_admin") },
                 onOpenNotifications = { navController.navigate("notifications") },
                 onNavigate = navigateToTab,
                 onSeeAllSales = { navigateToTab(NavItem.SALES) }
+            )
+        }
+        composable(
+            route = "client_request/{mode}",
+            arguments = listOf(navArgument("mode") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val modeKey = backStackEntry.arguments?.getString("mode")
+            ClientRequestScreen(
+                initialMode = ServiceRequestType.fromKey(modeKey),
+                onBackClick = { navController.navigateUp() },
+                onRequestSubmitted = { navController.navigateUp() }
+            )
+        }
+        composable(
+            route = "tech_quote/{serviceId}",
+            arguments = listOf(navArgument("serviceId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val serviceId = backStackEntry.arguments?.getString("serviceId")?.let { Uri.decode(it) }.orEmpty()
+            TechnicianQuoteAndPosScreen(
+                serviceId = serviceId,
+                mode = BillingMode.QUOTE,
+                onBackClick = { navController.navigateUp() },
+                onCompleted = { navController.navigateUp() }
+            )
+        }
+        composable(
+            route = "tech_pos/{serviceId}",
+            arguments = listOf(navArgument("serviceId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val serviceId = backStackEntry.arguments?.getString("serviceId")?.let { Uri.decode(it) }.orEmpty()
+            TechnicianQuoteAndPosScreen(
+                serviceId = serviceId,
+                mode = BillingMode.POS_INVOICE,
+                onBackClick = { navController.navigateUp() },
+                onCompleted = {
+                    navController.popBackStack("home", inclusive = false)
+                }
             )
         }
         composable("inventory") {
@@ -259,7 +321,10 @@ private fun VanVaultNavHost(
                 serviceId = null,
                 showBottomBar = true,
                 onNavigate = navigateToTab,
-                onBackClick = { navController.navigateUp() }
+                onBackClick = { navController.navigateUp() },
+                onOpenPosInvoice = { id ->
+                    navController.navigate("tech_pos/${Uri.encode(id)}")
+                }
             )
         }
         composable(
@@ -271,7 +336,10 @@ private fun VanVaultNavHost(
                 serviceId = serviceId,
                 showBottomBar = false,
                 onNavigate = navigateToTab,
-                onBackClick = { navController.navigateUp() }
+                onBackClick = { navController.navigateUp() },
+                onOpenPosInvoice = { id ->
+                    navController.navigate("tech_pos/${Uri.encode(id)}")
+                }
             )
         }
         composable("profile") {
@@ -400,5 +468,17 @@ private fun VanVaultNavHost(
                 onCreateAdminClick = { navController.navigate("create_user") }
             )
         }
+    }
+
+    if (showPhoneModal) {
+        val isEnglish = LocalAppStrings.current == EnglishStrings
+        MissingColombianPhoneDialog(
+            showDialog = true,
+            displayName = phoneComplianceState.displayName,
+            phoneInput = phoneComplianceState.phoneInput,
+            phoneError = phoneComplianceState.phoneError,
+            onPhoneChange = phoneComplianceViewModel::onPhoneInputChange,
+            onConfirm = { phoneComplianceViewModel.onSubmitPhone(isEnglish = isEnglish) }
+        )
     }
 }

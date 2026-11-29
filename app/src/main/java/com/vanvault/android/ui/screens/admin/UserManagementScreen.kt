@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vanvault.android.domain.model.ColombianPhoneValidator
 import com.vanvault.android.domain.model.UserProfile
 import com.vanvault.android.domain.model.UserRole
 import com.vanvault.android.ui.components.ConfirmActionDialog
@@ -708,9 +709,12 @@ private fun EditUserDialog(
     onSave: (name: String, phone: String?, role: UserRole) -> Unit
 ) {
     var name by remember(user.uid) { mutableStateOf(user.displayName) }
-    var phone by remember(user.uid) { mutableStateOf(user.phone.orEmpty()) }
+    var phone by remember(user.uid) {
+        mutableStateOf(ColombianPhoneValidator.sanitizeInput(user.phone.orEmpty()))
+    }
     var selectedRole by remember(user.uid) { mutableStateOf(user.role) }
     var nameError by remember { mutableStateOf<String?>(null) }
+    var phoneError by remember { mutableStateOf<String?>(null) }
     val focusManager = LocalFocusManager.current
     val phoneFocusRequester = remember { FocusRequester() }
 
@@ -758,7 +762,10 @@ private fun EditUserDialog(
 
                 M3TextField(
                     value = phone,
-                    onValueChange = { phone = it },
+                    onValueChange = {
+                        phone = ColombianPhoneValidator.sanitizeInput(it)
+                        phoneError = null
+                    },
                     label = strings.phoneLabel,
                     modifier = Modifier.focusRequester(phoneFocusRequester),
                     keyboardType = KeyboardType.Phone,
@@ -766,6 +773,13 @@ private fun EditUserDialog(
                     keyboardActions = KeyboardActions(
                         onDone = { focusManager.clearFocus() }
                     ),
+                    isError = phoneError != null,
+                    errorMessage = phoneError,
+                    supportingText = if (isEnglish) {
+                        "Colombia mobile (+57), 10 digits · e.g. 3004582910"
+                    } else {
+                        "Celular Colombia (+57), 10 dígitos · Ej. 3004582910"
+                    },
                     enabled = !isSubmitting
                 )
 
@@ -835,15 +849,22 @@ private fun EditUserDialog(
             Button(
                 onClick = {
                     val trimmedName = name.trim()
-                    if (trimmedName.isBlank()) {
-                        nameError = if (isEnglish) {
+                    val nameValidationError = if (trimmedName.isBlank()) {
+                        if (isEnglish) {
                             "Full name is required."
                         } else {
                             "El nombre completo es obligatorio."
                         }
+                    } else {
+                        null
+                    }
+                    val phoneValidationError = ColombianPhoneValidator.validateErrorMessage(phone, isEnglish)
+                    if (nameValidationError != null || phoneValidationError != null) {
+                        nameError = nameValidationError
+                        phoneError = phoneValidationError
                         return@Button
                     }
-                    onSave(trimmedName, phone.trim().takeIf { it.isNotBlank() }, selectedRole)
+                    onSave(trimmedName, ColombianPhoneValidator.normalizeOrNull(phone), selectedRole)
                 },
                 enabled = !isSubmitting,
                 modifier = Modifier.heightIn(min = Dimens.MinTouchTarget)

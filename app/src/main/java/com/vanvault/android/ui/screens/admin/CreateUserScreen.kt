@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vanvault.android.domain.model.ColombianPhoneValidator
 import com.vanvault.android.domain.model.UserRole
 import com.vanvault.android.ui.components.ConfirmActionDialog
 import com.vanvault.android.ui.components.LoadingButton
@@ -99,6 +100,7 @@ fun CreateUserScreen(
 
     var nameError by remember { mutableStateOf<String?>(null) }
     var emailError by remember { mutableStateOf<String?>(null) }
+    var phoneError by remember { mutableStateOf<String?>(null) }
     var hasSubmitted by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
 
@@ -129,7 +131,6 @@ fun CreateUserScreen(
         focusManager.clearFocus()
         val trimmedName = fullName.trim()
         val trimmedEmail = email.trim().lowercase()
-        val trimmedPhone = phone.trim().takeIf { it.isNotBlank() }
 
         var valid = true
         if (trimmedName.isBlank()) {
@@ -148,13 +149,18 @@ fun CreateUserScreen(
             }
             valid = false
         }
+        val phoneValidationError = ColombianPhoneValidator.validateErrorMessage(phone, isEnglish)
+        if (phoneValidationError != null) {
+            phoneError = phoneValidationError
+            valid = false
+        }
         if (!valid) return
 
         hasSubmitted = true
         viewModel.onCreateUser(
             name = trimmedName,
             email = trimmedEmail,
-            phone = trimmedPhone,
+            phone = ColombianPhoneValidator.normalizeOrNull(phone),
             role = selectedRole
         )
     }
@@ -226,17 +232,26 @@ fun CreateUserScreen(
                 enabled = !state.isSubmitting
             )
 
-            // Teléfono (opcional)
+            // Teléfono
             M3TextField(
                 value = phone,
-                onValueChange = { phone = it },
+                onValueChange = {
+                    phone = ColombianPhoneValidator.sanitizeInput(it)
+                    phoneError = null
+                },
                 label = strings.phoneLabel,
                 keyboardType = KeyboardType.Phone,
                 imeAction = ImeAction.Done,
                 keyboardActions = KeyboardActions(
                     onDone = { focusManager.clearFocus() }
                 ),
-                supportingText = if (isEnglish) "Optional" else "Opcional",
+                isError = phoneError != null,
+                errorMessage = phoneError,
+                supportingText = if (isEnglish) {
+                    "Colombia mobile (+57), 10 digits starting with 3 · e.g. 3004582910"
+                } else {
+                    "Celular Colombia (+57), 10 dígitos iniciando por 3 · Ej. 3004582910"
+                },
                 enabled = !state.isSubmitting
             )
 

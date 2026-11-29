@@ -2,6 +2,7 @@ package com.vanvault.android.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.vanvault.android.domain.model.ColombianPhoneValidator
 import com.vanvault.android.domain.model.UserProfile
 import com.vanvault.android.domain.model.UserRole
 import com.vanvault.android.domain.repository.UserRepository
@@ -101,7 +102,8 @@ class UserManagementViewModel @Inject constructor(
 
         val cleanName = name.trim()
         val cleanEmail = email.trim().lowercase()
-        val cleanPhone = phone?.trim()?.takeIf { it.isNotBlank() }
+        val phoneError = ColombianPhoneValidator.validateErrorMessage(phone)
+        val normalizedPhone = ColombianPhoneValidator.normalizeOrNull(phone)
 
         when {
             cleanName.isBlank() -> {
@@ -122,9 +124,9 @@ class UserManagementViewModel @Inject constructor(
                 }
                 return
             }
-            cleanPhone != null && cleanPhone.length > MAX_PHONE_LENGTH -> {
+            phoneError != null -> {
                 _uiState.update {
-                    it.copy(errorMessage = "El teléfono no puede superar $MAX_PHONE_LENGTH caracteres.")
+                    it.copy(errorMessage = phoneError)
                 }
                 return
             }
@@ -143,7 +145,7 @@ class UserManagementViewModel @Inject constructor(
             userRepository.createUserAsAdmin(
                 name = cleanName,
                 email = cleanEmail,
-                phone = cleanPhone,
+                phone = normalizedPhone,
                 role = role
             ).onSuccess {
                 _uiState.update {
@@ -176,7 +178,8 @@ class UserManagementViewModel @Inject constructor(
 
         val currentState = _uiState.value
         val cleanName = name.trim()
-        val cleanPhone = phone?.trim()?.takeIf { it.isNotBlank() }
+        val phoneError = ColombianPhoneValidator.validateErrorMessage(phone)
+        val normalizedPhone = ColombianPhoneValidator.normalizeOrNull(phone)
 
         when {
             uid.isBlank() -> {
@@ -193,10 +196,8 @@ class UserManagementViewModel @Inject constructor(
                 }
                 return
             }
-            cleanPhone != null && cleanPhone.length > MAX_PHONE_LENGTH -> {
-                _uiState.update {
-                    it.copy(errorMessage = "El teléfono no puede superar $MAX_PHONE_LENGTH caracteres.")
-                }
+            phoneError != null -> {
+                _uiState.update { it.copy(errorMessage = phoneError) }
                 return
             }
             currentState.isSuperAdmin(uid) && role != UserRole.ADMIN -> {
@@ -216,7 +217,7 @@ class UserManagementViewModel @Inject constructor(
             userRepository.updateUserAsAdmin(
                 uid = uid,
                 name = cleanName,
-                phone = cleanPhone,
+                phone = normalizedPhone,
                 role = role
             ).onSuccess {
                 _uiState.update {
@@ -413,7 +414,6 @@ class UserManagementViewModel @Inject constructor(
 
     companion object {
         private const val MAX_NAME_LENGTH = 120
-        private const val MAX_PHONE_LENGTH = 40
         private val EMAIL_REGEX = Regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
     }
 }

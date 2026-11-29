@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Logout
@@ -29,12 +31,15 @@ import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -80,6 +85,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vanvault.android.domain.model.ColombianPhoneValidator
 import com.vanvault.android.domain.model.UserProfile
 import com.vanvault.android.domain.model.UserRole
 import com.vanvault.android.ui.components.AvatarCircle
@@ -133,6 +139,7 @@ fun MyAccountScreen(
     val scope = rememberCoroutineScope()
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showDisableTwoFactorDialog by remember { mutableStateOf(false) }
+    var showEditPhoneDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.message) {
         val msg = state.message
@@ -215,9 +222,12 @@ fun MyAccountScreen(
                 val profile = state.profile!!
                 MyAccountContent(
                     profile = profile,
+                    effectivePhone = state.effectivePhone,
+                    isPhonePendingSync = state.isPhonePendingSync,
                     strings = strings,
                     isEnglish = isEnglish,
                     isSigningOut = state.isSigningOut,
+                    onEditPhoneClick = { showEditPhoneDialog = true },
                     onChangePassword = onChangePassword,
                     onTwoFactorClick = {
                         if (profile.twoFactorEnabled) {
@@ -233,6 +243,22 @@ fun MyAccountScreen(
                 )
             }
         }
+    }
+
+    if (showEditPhoneDialog) {
+        EditColombianPhoneDialog(
+            initialPhone = state.effectivePhone.orEmpty(),
+            strings = strings,
+            isEnglish = isEnglish,
+            onSave = { rawPhone ->
+                val error = viewModel.onUpdatePhone(rawPhone, isEnglish = isEnglish)
+                if (error == null) {
+                    showEditPhoneDialog = false
+                }
+                error
+            },
+            onDismiss = { showEditPhoneDialog = false }
+        )
     }
 
     if (state.showTwoFactorSetup) {
@@ -299,9 +325,12 @@ fun MyAccountScreen(
 @Composable
 private fun MyAccountContent(
     profile: UserProfile,
+    effectivePhone: String?,
+    isPhonePendingSync: Boolean,
     strings: AppStrings,
     isEnglish: Boolean,
     isSigningOut: Boolean,
+    onEditPhoneClick: () -> Unit,
     onChangePassword: () -> Unit,
     onTwoFactorClick: () -> Unit,
     onLogoutClick: () -> Unit,
@@ -309,6 +338,10 @@ private fun MyAccountContent(
 ) {
     val occupationLabel = resolveRoleLabel(profile.role, strings)
     val occupationIcon = resolveRoleIcon(profile.role)
+    val formattedPhone = effectivePhone
+        ?.takeIf { it.isNotBlank() }
+        ?.let { ColombianPhoneValidator.formatForDisplay(it).ifBlank { "—" } }
+        ?: "—"
     val twoFactorStatusText = if (profile.twoFactorEnabled) {
         strings.twoFactorEnabled
     } else {
@@ -433,7 +466,14 @@ private fun MyAccountContent(
                     PersonalInfoRow(
                         icon = Icons.Outlined.Phone,
                         label = strings.phoneLabel,
-                        value = profile.phone?.takeIf { it.isNotBlank() } ?: "—"
+                        value = formattedPhone,
+                        subtitle = if (isPhonePendingSync) {
+                            if (isEnglish) "Syncing..." else "Sincronizando..."
+                        } else {
+                            null
+                        },
+                        trailingIcon = Icons.Outlined.Edit,
+                        onClick = onEditPhoneClick
                     )
                 }
             }
@@ -574,13 +614,29 @@ private fun RoleBadge(
 private fun PersonalInfoRow(
     icon: ImageVector,
     label: String,
-    value: String
+    value: String,
+    subtitle: String? = null,
+    trailingIcon: ImageVector? = null,
+    onClick: (() -> Unit)? = null
 ) {
+    val description = if (subtitle != null) "$label: $value ($subtitle)" else "$label: $value"
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clickable(onClick = onClick)
+                        .minTouchTarget()
+                } else {
+                    Modifier
+                }
+            )
             .padding(Dimens.CardPadding)
-            .merged(description = "$label: $value", role = null),
+            .merged(
+                description = description,
+                role = if (onClick != null) Role.Button else null
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Dimens.FieldGap)
     ) {
@@ -605,8 +661,128 @@ private fun PersonalInfoRow(
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface
             )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        if (trailingIcon != null) {
+            Icon(
+                imageVector = trailingIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(Dimens.IconSize)
+            )
         }
     }
+}
+
+@Composable
+private fun EditColombianPhoneDialog(
+    initialPhone: String,
+    strings: AppStrings,
+    isEnglish: Boolean,
+    onSave: (String) -> String?,
+    onDismiss: () -> Unit
+) {
+    var phoneInput by remember(initialPhone) {
+        mutableStateOf(ColombianPhoneValidator.sanitizeInput(initialPhone))
+    }
+    var phoneError by remember { mutableStateOf<String?>(null) }
+
+    val submit = {
+        phoneError = onSave(phoneInput)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.extraLarge,
+        icon = {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Phone,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(Dimens.IconSize)
+                    )
+                }
+            }
+        },
+        title = {
+            Text(
+                text = if (isEnglish) "Edit mobile number" else "Editar número de celular",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Dimens.CardGap)
+            ) {
+                Text(
+                    text = if (isEnglish) {
+                        "Enter your 10-digit Colombian mobile number (+57) for WhatsApp contact."
+                    } else {
+                        "Ingresa tu número de celular de Colombia (+57) de 10 dígitos para contacto por WhatsApp."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                M3TextField(
+                    value = phoneInput,
+                    onValueChange = { raw ->
+                        phoneInput = ColombianPhoneValidator.sanitizeInput(raw)
+                        phoneError = null
+                    },
+                    label = if (isEnglish) "Colombian mobile (+57)" else "Celular Colombia (+57)",
+                    keyboardType = KeyboardType.Phone,
+                    imeAction = ImeAction.Done,
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    isError = phoneError != null,
+                    errorMessage = phoneError,
+                    supportingText = if (isEnglish) {
+                        "Colombia (+57) · 10 digits starting with 3 · ${phoneInput.length}/${ColombianPhoneValidator.REQUIRED_DIGITS}"
+                    } else {
+                        "Colombia (+57) · 10 dígitos iniciando por 3 · ${phoneInput.length}/${ColombianPhoneValidator.REQUIRED_DIGITS}"
+                    }
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = submit,
+                modifier = Modifier.heightIn(min = Dimens.MinTouchTarget)
+            ) {
+                Text(
+                    text = strings.save,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = Dimens.MinTouchTarget)
+            ) {
+                Text(text = strings.cancel)
+            }
+        }
+    )
 }
 
 @Composable

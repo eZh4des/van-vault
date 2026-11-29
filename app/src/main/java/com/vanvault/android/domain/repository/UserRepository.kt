@@ -5,6 +5,20 @@ import com.vanvault.android.domain.model.UserRole
 import kotlinx.coroutines.flow.Flow
 
 /**
+ * Snapshot explícito del teléfono del usuario autenticado para distinguir
+ * carga inicial de RTDB frente a ausencia real de teléfono.
+ */
+sealed interface UserPhoneSnapshot {
+    data object Loading : UserPhoneSnapshot
+    data object SignedOut : UserPhoneSnapshot
+    data class Loaded(
+        val uid: String,
+        val displayName: String,
+        val phone: String?
+    ) : UserPhoneSnapshot
+}
+
+/**
  * Repositorio de Usuario (Auth + Profile + Administración + 2FA + SuperAdmin).
  *
  * 100% compatible con Firebase Spark ($0, sin Cloud Functions):
@@ -87,4 +101,16 @@ interface UserRepository {
 
     /** Observa una transferencia de SuperAdmin pendiente desde `/superAdminTransfer`. */
     fun observePendingTransfer(): Flow<Map<String, Any>?>
+
+    /**
+     * Observa el snapshot de teléfono del usuario actual diferenciando sesión cerrada,
+     * carga inicial de RTDB y datos reales cargados desde `/users/{uid}`.
+     */
+    fun observeCurrentUserPhoneSnapshot(): Flow<UserPhoneSnapshot>
+
+    /**
+     * Actualiza únicamente el campo `phone` del usuario actual en `/users/{uid}`
+     * mediante `updateChildren` tras validar y normalizar el número colombiano.
+     */
+    suspend fun updateCurrentUserPhone(uid: String, normalizedPhone: String): Result<Unit>
 }

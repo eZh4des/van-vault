@@ -2,6 +2,7 @@ package com.vanvault.android.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.vanvault.android.domain.model.ColombianPhoneValidator
 import com.vanvault.android.domain.usecase.RegisterUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -40,7 +41,11 @@ class RegisterViewModel @Inject constructor(
     }
 
     fun onPhoneChange(v: String) = _uiState.update {
-        it.copy(phone = v, errorMessage = null)
+        it.copy(
+            phone = ColombianPhoneValidator.sanitizeInput(v),
+            phoneError = null,
+            errorMessage = null
+        )
     }
 
     fun onEmailChange(v: String) = _uiState.update {
@@ -75,6 +80,8 @@ class RegisterViewModel @Inject constructor(
             else -> null
         }
 
+        val phoneErr = ColombianPhoneValidator.validateErrorMessage(s.phone)
+
         val emailErr = when {
             trimmedEmail.isBlank() -> "El correo electrónico es obligatorio."
             trimmedEmail.length > MAX_EMAIL_LENGTH -> "El correo electrónico es demasiado largo."
@@ -95,10 +102,11 @@ class RegisterViewModel @Inject constructor(
             else -> null
         }
 
-        if (nameErr != null || emailErr != null || passwordErr != null || confirmPasswordErr != null) {
+        if (nameErr != null || phoneErr != null || emailErr != null || passwordErr != null || confirmPasswordErr != null) {
             _uiState.update {
                 it.copy(
                     nameError = nameErr,
+                    phoneError = phoneErr,
                     emailError = emailErr,
                     passwordError = passwordErr,
                     confirmPasswordError = confirmPasswordErr,
@@ -112,6 +120,7 @@ class RegisterViewModel @Inject constructor(
             it.copy(
                 isSubmitting = true,
                 nameError = null,
+                phoneError = null,
                 emailError = null,
                 passwordError = null,
                 confirmPasswordError = null,
@@ -124,7 +133,7 @@ class RegisterViewModel @Inject constructor(
                 email = trimmedEmail,
                 password = s.password,
                 confirmPassword = s.confirmPassword,
-                phone = s.phone
+                phone = ColombianPhoneValidator.normalizeOrNull(s.phone)
             )
             _uiState.update { it.copy(isSubmitting = false) }
             result
@@ -155,6 +164,7 @@ data class RegisterUiState(
     val isSubmitting: Boolean = false,
     val errorMessage: String? = null,
     val nameError: String? = null,
+    val phoneError: String? = null,
     val emailError: String? = null,
     val passwordError: String? = null,
     val confirmPasswordError: String? = null

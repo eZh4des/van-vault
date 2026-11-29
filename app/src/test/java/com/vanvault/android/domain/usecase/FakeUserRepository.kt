@@ -2,6 +2,7 @@ package com.vanvault.android.domain.usecase
 
 import com.vanvault.android.domain.model.UserProfile
 import com.vanvault.android.domain.model.UserRole
+import com.vanvault.android.domain.repository.UserPhoneSnapshot
 import com.vanvault.android.domain.repository.UserRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -24,6 +25,8 @@ class FakeUserRepository : UserRepository {
     var lastDeletedAdminUid: String? = null
     var lastRequestedTransferTargetUid: String? = null
     var lastConfirmedTransferId: String? = null
+    var lastUpdatedPhoneUid: String? = null
+    var lastUpdatedPhone: String? = null
 
     // Control de respuesta
     var registerResult: Result<UserProfile> = Result.success(
@@ -36,6 +39,8 @@ class FakeUserRepository : UserRepository {
     var superAdminUid: String? = null
     var pendingTransfer: Map<String, Any>? = null
     var adminActionResult: Result<Unit> = Result.success(Unit)
+    var phoneSnapshot: UserPhoneSnapshot = UserPhoneSnapshot.SignedOut
+    var updateCurrentUserPhoneResult: Result<Unit> = Result.success(Unit)
 
     override fun observeCurrentProfile(): Flow<UserProfile?> = flowOf(null)
 
@@ -115,4 +120,12 @@ class FakeUserRepository : UserRepository {
     }
 
     override fun observePendingTransfer(): Flow<Map<String, Any>?> = flowOf(pendingTransfer)
+
+    override fun observeCurrentUserPhoneSnapshot(): Flow<UserPhoneSnapshot> = flowOf(phoneSnapshot)
+
+    override suspend fun updateCurrentUserPhone(uid: String, normalizedPhone: String): Result<Unit> {
+        lastUpdatedPhoneUid = uid
+        lastUpdatedPhone = normalizedPhone
+        return updateCurrentUserPhoneResult
+    }
 }

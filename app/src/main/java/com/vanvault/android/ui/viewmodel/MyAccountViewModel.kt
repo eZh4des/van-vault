@@ -2,6 +2,8 @@ package com.vanvault.android.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.vanvault.android.data.sync.PendingPhoneSyncManager
+import com.vanvault.android.domain.model.ColombianPhoneValidator
 import com.vanvault.android.domain.model.UserProfile
 import com.vanvault.android.domain.usecase.GetUserProfileUseCase
 import com.vanvault.android.domain.usecase.ObserveUserProfileUseCase
@@ -33,7 +35,8 @@ class MyAccountViewModel @Inject constructor(
     private val getProfile: GetUserProfileUseCase,
     private val updateProfile: UpdateUserProfileUseCase,
     private val signOut: SignOutUseCase,
-    private val saveTwoFactor: SaveTwoFactorUseCase
+    private val saveTwoFactor: SaveTwoFactorUseCase,
+    private val pendingPhoneSyncManager: PendingPhoneSyncManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MyAccountUiState())
@@ -42,6 +45,7 @@ class MyAccountViewModel @Inject constructor(
     init {
         loadProfile()
         observeProfileChanges()
+        observePendingPhoneSync()
     }
 
     /**
@@ -50,7 +54,7 @@ class MyAccountViewModel @Inject constructor(
     private fun loadProfile() {
         viewModelScope.launch {
             val profile = getProfile()
-            _uiState.update { it.copy(isLoading = false, profile = profile) }
+            _uiState.update { state -> state.withResolvedPhone(profile) }
         }
     }
 
@@ -61,10 +65,40 @@ class MyAccountViewModel @Inject constructor(
                     _uiState.update { s -> s.copy(isLoading = false) }
                 }
                 .collect { profile ->
-                    _uiState.update { it.copy(isLoading = false, profile = profile) }
+                    _uiState.update { state -> state.withResolvedPhone(profile) }
                 }
         }
     }
+
+    private fun observePendingPhoneSync() {
+        viewModelScope.launch {
+            pendingPhoneSyncManager.pendingRecord.collect {
+                _uiState.update { state ->
+                    val profile = state.profile
+                    if (profile == null) {
+                        state.copy(effectivePhone = null, isPhonePendingSync = false)
+                    } else {
+                        state.copy(
+                            effectivePhone = pendingPhoneSyncManager.effectivePhoneFor(profile.uid, profile.phone),
+                            isPhonePendingSync = pendingPhoneSyncManager.isPendingFor(profile.uid)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun MyAccountUiState.withResolvedPhone(profile: UserProfile?): MyAccountUiState =
+        copy(
+            isLoading = false,
+            profile = profile,
+            effectivePhone = profile?.let {
+                pendingPhoneSyncManager.effectivePhoneFor(it.uid, it.phone)
+            },
+            isPhonePendingSync = profile?.let {
+                pendingPhoneSyncManager.isPendingFor(it.uid)
+            } ?: false
+        )
 
     fun onUpdateProfile(displayName: String, phone: String?) {
         viewModelScope.launch {
@@ -75,6 +109,39 @@ class MyAccountViewModel @Inject constructor(
                 _uiState.update { it.copy(message = error.message ?: "Error al actualizar perfil") }
             }
         }
+    }
+
+    /**
+     * Valida y guarda un número celular colombiano (+57) mediante sincronización silenciosa
+     * (funciona online y offline sin bloquear la UI).
+     *
+     * @return mensaje de error si la validación falla, o `null` si fue aceptado.
+     */
+    fun onUpdatePhone(rawPhone: String, isEnglish: Boolean = false): String? {
+        val validationError = ColombianPhoneValidator.validateErrorMessage(rawPhone, isEnglish)
+        if (validationError != null) return validationError
+
+        val uid = _uiState.value.profile?.uid
+            ?: return if (isEnglish) "No active session" else "No hay sesión activa"
+
+        val accepted = pendingPhoneSyncManager.enqueueAndSyncSilently(uid, rawPhone)
+        if (!accepted) {
+            return if (isEnglish) {
+                "Enter a valid 10-digit Colombian mobile number (e.g. ${ColombianPhoneValidator.EXAMPLE_NUMBER})."
+            } else {
+                "Ingresa un número celular colombiano válido de 10 dígitos (ej. ${ColombianPhoneValidator.EXAMPLE_NUMBER})."
+            }
+        }
+
+        _uiState.update { state ->
+            val currentRemotePhone = state.profile?.phone
+            state.copy(
+                effectivePhone = pendingPhoneSyncManager.effectivePhoneFor(uid, currentRemotePhone),
+                isPhonePendingSync = pendingPhoneSyncManager.isPendingFor(uid),
+                message = if (isEnglish) "Mobile number updated" else "Número de celular actualizado"
+            )
+        }
+        return null
     }
 
     /**
@@ -214,6 +281,8 @@ class MyAccountViewModel @Inject constructor(
 data class MyAccountUiState(
     val isLoading: Boolean = true,
     val profile: UserProfile? = null,
+    val effectivePhone: String? = null,
+    val isPhonePendingSync: Boolean = false,
     val message: String? = null,
     val showTwoFactorSetup: Boolean = false,
     val pendingSecret: String = "",

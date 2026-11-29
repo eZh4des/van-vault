@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vanvault.android.domain.model.ColombianPhoneValidator
 import com.vanvault.android.domain.model.UserProfile
 import com.vanvault.android.domain.model.UserRole
 import com.vanvault.android.ui.components.AvatarCircle
@@ -79,7 +80,10 @@ fun AccountDetailsScreen(
     val userEmail = profile?.email.orEmpty()
     val phone = when {
         state.isLoading -> strings.loading
-        else -> profile?.phone?.takeIf { it.isNotBlank() } ?: "—"
+        else -> state.effectivePhone
+            ?.takeIf { it.isNotBlank() }
+            ?.let { ColombianPhoneValidator.formatForDisplay(it).ifBlank { "—" } }
+            ?: "—"
     }
     val role = profile?.role ?: UserRole.CLIENT
     val twoFactorEnabled = profile?.twoFactorEnabled ?: false

@@ -216,7 +216,13 @@ fun RegisterScreen(
                     keyboardActions = KeyboardActions(
                         onNext = { emailFocusRequester.requestFocus() }
                     ),
-                    supportingText = if (isEnglish) "e.g. +1 555 123 4567" else "Ej. +52 55 1234 5678"
+                    isError = state.phoneError != null,
+                    errorMessage = state.phoneError,
+                    supportingText = if (isEnglish) {
+                        "Colombia mobile (+57), 10 digits starting with 3 · e.g. 3004582910"
+                    } else {
+                        "Celular Colombia (+57), 10 dígitos iniciando por 3 · Ej. 3004582910"
+                    }
                 )
 
                 Spacer(modifier = Modifier.height(Dimens.FieldGap))
