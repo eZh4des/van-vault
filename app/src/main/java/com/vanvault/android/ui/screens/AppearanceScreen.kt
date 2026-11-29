@@ -148,21 +148,33 @@ fun AppearanceScreen(
                                         index = index,
                                         count = ThemeMode.entries.size
                                     ),
-                                    icon = {
-                                        Icon(
-                                            imageVector = themeModeIcon(mode),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
+                                    contentPadding = PaddingValues(
+                                        horizontal = 8.dp,
+                                        vertical = 8.dp
+                                    ),
+                                    icon = {},
                                     label = {
-                                        Text(
-                                            text = themeModeLabel(mode, strings),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(
+                                                6.dp,
+                                                Alignment.CenterHorizontally
+                                            )
+                                        ) {
+                                            Icon(
+                                                imageVector = themeModeIcon(mode),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = themeModeSegmentedLabel(mode, strings),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
                                     },
                                     modifier = Modifier.heightIn(min = Dimens.MinTouchTarget)
                                 )
@@ -300,6 +312,12 @@ private fun themeModeIcon(mode: ThemeMode): ImageVector = when (mode) {
 
 private fun themeModeLabel(mode: ThemeMode, strings: AppStrings): String = when (mode) {
     ThemeMode.SYSTEM -> strings.themeSystem
+    ThemeMode.LIGHT -> strings.themeLight
+    ThemeMode.DARK -> strings.themeDark
+}
+
+private fun themeModeSegmentedLabel(mode: ThemeMode, strings: AppStrings): String = when (mode) {
+    ThemeMode.SYSTEM -> if (strings.themeLight == "Light") "System" else "Sistema"
     ThemeMode.LIGHT -> strings.themeLight
     ThemeMode.DARK -> strings.themeDark
 }
