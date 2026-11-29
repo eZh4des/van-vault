@@ -50,7 +50,9 @@ import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.ReportProblem
+import androidx.compose.material.icons.filled.RequestQuote
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -94,14 +96,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vanvault.android.domain.model.GeoPoint
 import com.vanvault.android.domain.model.Money
 import com.vanvault.android.domain.model.ServiceOrder
+import com.vanvault.android.domain.model.ServiceRequestType
 import com.vanvault.android.domain.model.ServiceStatus
 import com.vanvault.android.domain.model.UserProfile
 import com.vanvault.android.domain.model.UserRole
 import com.vanvault.android.ui.components.AvatarCircle
 import com.vanvault.android.ui.components.ConfirmActionDialog
 import com.vanvault.android.ui.components.EmptyState
+import com.vanvault.android.ui.components.LocationPinPickerMap
+import com.vanvault.android.ui.components.M3TextField
 import com.vanvault.android.ui.components.NavItem
 import com.vanvault.android.ui.components.OfflineBanner
 import com.vanvault.android.ui.components.ScrollableColumn
@@ -144,6 +150,9 @@ fun DashboardScreen(
     onOpenRoi: () -> Unit = {},
     onOpenAdmin: () -> Unit = {},
     onOpenMap: (String) -> Unit = {},
+    onOpenClientRequest: (ServiceRequestType) -> Unit = {},
+    onOpenTechQuote: (String) -> Unit = {},
+    onOpenTechPos: (String) -> Unit = {},
     onOpenUserManagement: () -> Unit = {},
     onOpenCreateUser: () -> Unit = {},
     onOpenTransferSuperAdmin: () -> Unit = {},
@@ -157,6 +166,8 @@ fun DashboardScreen(
     val isOnline by rememberIsOnline()
     val snackbarHostState = remember { SnackbarHostState() }
     var jobPendingCancelConfirm by remember { mutableStateOf<ServiceOrder?>(null) }
+    var quotePendingAcceptAddress by remember { mutableStateOf<ServiceOrder?>(null) }
+    var quotePendingRejectConfirm by remember { mutableStateOf<ServiceOrder?>(null) }
 
     LaunchedEffect(state.actionMessage) {
         val message = state.actionMessage ?: return@LaunchedEffect
@@ -206,7 +217,9 @@ fun DashboardScreen(
                             strings = strings,
                             onOpenNotifications = onOpenNotifications,
                             onSelectJob = viewModel::onSelectJob,
-                            onOpenMap = onOpenMap
+                            onOpenMap = onOpenMap,
+                            onOpenTechQuote = onOpenTechQuote,
+                            onOpenTechPos = onOpenTechPos
                         )
 
                         UserRole.ADMIN -> AdminDashboardContent(
@@ -222,7 +235,10 @@ fun DashboardScreen(
                             state = state,
                             strings = strings,
                             onOpenNotifications = onOpenNotifications,
-                            onOpenMap = onOpenMap
+                            onOpenClientRequest = onOpenClientRequest,
+                            onOpenMap = onOpenMap,
+                            onRequestAcceptQuote = { quotePendingAcceptAddress = it },
+                            onRequestRejectQuote = { quotePendingRejectConfirm = it }
                         )
                     }
 
@@ -232,7 +248,7 @@ fun DashboardScreen(
         }
     }
 
-    // Modal de detalle de trabajo pendiente para el Técnico (Aceptar -> Mapa / Cancelar -> Confirmación)
+    // Modal de detalle de trabajo pendiente para el Técnico (Cotizar / Aceptar -> Mapa / Factura POS)
     state.selectedJobForDetail?.let { selectedOrder ->
         TechnicianJobDetailDialog(
             order = selectedOrder,
@@ -241,16 +257,67 @@ fun DashboardScreen(
             onDismiss = viewModel::onDismissJobDetail,
             onRequestCancel = { jobPendingCancelConfirm = selectedOrder },
             onAccept = {
-                if (selectedOrder.status == ServiceStatus.PENDING) {
-                    viewModel.onAcceptJob(
-                        order = selectedOrder,
-                        onAcceptedNavigateToMap = onOpenMap
-                    )
-                } else {
-                    viewModel.onDismissJobDetail()
-                    onOpenMap(selectedOrder.id)
+                when (selectedOrder.status) {
+                    ServiceStatus.PENDING_QUOTE,
+                    ServiceStatus.QUOTED -> {
+                        viewModel.onDismissJobDetail()
+                        onOpenTechQuote(selectedOrder.id)
+                    }
+                    ServiceStatus.PENDING -> {
+                        viewModel.onAcceptJob(
+                            order = selectedOrder,
+                            onAcceptedNavigateToMap = onOpenMap
+                        )
+                    }
+                    else -> {
+                        viewModel.onDismissJobDetail()
+                        onOpenMap(selectedOrder.id)
+                    }
                 }
             }
+        )
+    }
+
+    // Modal para que el cliente ingrese dirección y barrio al aceptar una cotización
+    quotePendingAcceptAddress?.let { quotedOrder ->
+        AcceptQuoteAddressDialog(
+            order = quotedOrder,
+            isSubmitting = state.isUpdatingJob,
+            onDismiss = { quotePendingAcceptAddress = null },
+            onConfirm = { addr, hood, clientLoc ->
+                quotePendingAcceptAddress = null
+                viewModel.onRespondToQuote(
+                    order = quotedOrder,
+                    accepted = true,
+                    address = addr,
+                    neighborhood = hood,
+                    clientLocation = clientLoc
+                )
+            }
+        )
+    }
+
+    // Confirmación para rechazar una cotización recibida
+    quotePendingRejectConfirm?.let { quotedOrder ->
+        val isEn = strings.isEnglish()
+        ConfirmActionDialog(
+            showDialog = true,
+            title = if (isEn) "Reject quotation?" else "¿Rechazar cotización?",
+            message = if (isEn) {
+                "This quotation will be cancelled and closed."
+            } else {
+                "Esta cotización se marcará como rechazada y no se agendará la visita."
+            },
+            itemName = Money.ofCop(quotedOrder.quotedTotalCop).toDisplayString(),
+            confirmLabel = if (isEn) "Yes, reject" else "Sí, rechazar",
+            dismissLabel = strings.back,
+            icon = Icons.Filled.Cancel,
+            isDestructive = true,
+            onConfirm = {
+                quotePendingRejectConfirm = null
+                viewModel.onRespondToQuote(order = quotedOrder, accepted = false)
+            },
+            onDismiss = { quotePendingRejectConfirm = null }
         )
     }
 
@@ -570,6 +637,20 @@ private fun ServiceStatusBadge(
             MaterialTheme.onWarningContainerColor
         )
 
+        ServiceStatus.PENDING_QUOTE -> Quadruple(
+            Icons.Filled.RequestQuote,
+            if (isEn) "Pending quote" else "Por cotizar",
+            MaterialTheme.warningContainerColor,
+            MaterialTheme.onWarningContainerColor
+        )
+
+        ServiceStatus.QUOTED -> Quadruple(
+            Icons.Filled.ReceiptLong,
+            if (isEn) "Quoted" else "Cotizado",
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer
+        )
+
         ServiceStatus.ACCEPTED -> Quadruple(
             Icons.Filled.Build,
             if (isEn) "Accepted" else "Aceptado",
@@ -690,12 +771,50 @@ private fun SectionHeader(
 // ============================================================================
 
 @Composable
+private fun RequestTypeBadge(
+    requestType: ServiceRequestType,
+    isEn: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val (icon, label, containerColor, contentColor) = when (requestType) {
+        ServiceRequestType.MAINTENANCE -> Quadruple(
+            Icons.Filled.Build,
+            if (isEn) "Maintenance" else "Mantenimiento",
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer
+        )
+        ServiceRequestType.QUOTATION -> Quadruple(
+            Icons.Filled.RequestQuote,
+            if (isEn) "Quotation" else "Cotización",
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer
+        )
+        ServiceRequestType.PRODUCT_SALE -> Quadruple(
+            Icons.Filled.ShoppingBag,
+            if (isEn) "Product sale" else "Venta de productos",
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer
+        )
+    }
+
+    SemanticBadgeChip(
+        icon = icon,
+        label = label,
+        containerColor = containerColor,
+        contentColor = contentColor,
+        modifier = modifier
+    )
+}
+
+@Composable
 private fun TechnicianDashboardContent(
     state: DashboardUiState,
     strings: AppStrings,
     onOpenNotifications: () -> Unit,
     onSelectJob: (ServiceOrder) -> Unit,
-    onOpenMap: (String) -> Unit
+    onOpenMap: (String) -> Unit,
+    onOpenTechQuote: (String) -> Unit,
+    onOpenTechPos: (String) -> Unit
 ) {
     val isEn = strings.isEnglish()
     val isLargeFont = LocalDensity.current.fontScale >= 1.5f
@@ -768,7 +887,9 @@ private fun TechnicianDashboardContent(
                     order = order,
                     strings = strings,
                     onClick = { onSelectJob(order) },
-                    onOpenMap = { onOpenMap(order.id) }
+                    onOpenMap = { onOpenMap(order.id) },
+                    onOpenQuote = { onOpenTechQuote(order.id) },
+                    onOpenPos = { onOpenTechPos(order.id) }
                 )
             }
         }
@@ -814,13 +935,20 @@ private fun TechnicianPendingJobCard(
     order: ServiceOrder,
     strings: AppStrings,
     onClick: () -> Unit,
-    onOpenMap: () -> Unit
+    onOpenMap: () -> Unit,
+    onOpenQuote: () -> Unit,
+    onOpenPos: () -> Unit
 ) {
     val isEn = strings.isEnglish()
     val isActiveInRoute = order.status == ServiceStatus.ACCEPTED ||
         order.status == ServiceStatus.IN_TRANSIT ||
         order.status == ServiceStatus.ARRIVED
+    val isPendingQuote = order.status == ServiceStatus.PENDING_QUOTE
+    val isQuotedWaitingClient = order.status == ServiceStatus.QUOTED
     val tapHint = if (isEn) "View details" else "Ver contexto"
+    val addressDisplay = order.fullAddress.ifBlank {
+        if (isEn) "Address pending quote approval" else "Dirección pendiente al aprobar cotización"
+    }
 
     Card(
         onClick = onClick,
@@ -862,7 +990,13 @@ private fun TechnicianPendingJobCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                ServiceStatusBadge(status = order.status, strings = strings)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.MicroGap),
+                    verticalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
+                ) {
+                    RequestTypeBadge(requestType = order.requestType, isEn = isEn)
+                    ServiceStatusBadge(status = order.status, strings = strings)
+                }
             }
 
             Text(
@@ -884,7 +1018,7 @@ private fun TechnicianPendingJobCard(
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = order.address,
+                    text = addressDisplay,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -933,20 +1067,82 @@ private fun TechnicianPendingJobCard(
                 }
             }
 
-            if (isActiveInRoute) {
-                OutlinedButton(
-                    onClick = onOpenMap,
+            if (isPendingQuote) {
+                Button(
+                    onClick = onOpenQuote,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = Dimens.MinTouchTarget)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Map,
+                        imageVector = Icons.Filled.RequestQuote,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(Dimens.ItemGap))
-                    Text(text = strings.viewRoute, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = if (isEn) "Build quotation" else "Cotizar solicitud",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            } else if (isQuotedWaitingClient) {
+                OutlinedButton(
+                    onClick = onOpenQuote,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = Dimens.MinTouchTarget)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ReceiptLong,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(Dimens.ItemGap))
+                    Text(
+                        text = if (isEn) {
+                            "Edit quote · ${Money.ofCop(order.quotedTotalCop).toDisplayString()}"
+                        } else {
+                            "Editar cotización · ${Money.ofCop(order.quotedTotalCop).toDisplayString()}"
+                        },
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            } else if (isActiveInRoute) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenMap,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = Dimens.MinTouchTarget)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Map,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(Dimens.ItemGap))
+                        Text(text = strings.viewRoute, fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(
+                        onClick = onOpenPos,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = Dimens.MinTouchTarget)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ReceiptLong,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(Dimens.ItemGap))
+                        Text(
+                            text = if (isEn) "POS Invoice & Complete" else "Factura POS y finalizar",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
@@ -1064,11 +1260,13 @@ private fun TechnicianJobDetailDialog(
     onRequestCancel: () -> Unit,
     onAccept: () -> Unit
 ) {
+    val isEn = strings.isEnglish()
     val scrollState = rememberScrollState()
-    val acceptLabel = if (order.status == ServiceStatus.PENDING) {
-        strings.accept
-    } else {
-        strings.viewRoute
+    val acceptLabel = when (order.status) {
+        ServiceStatus.PENDING_QUOTE -> if (isEn) "Quote" else "Cotizar"
+        ServiceStatus.QUOTED -> if (isEn) "Edit quote" else "Editar"
+        ServiceStatus.PENDING -> strings.accept
+        else -> strings.viewRoute
     }
 
     AlertDialog(
@@ -1149,10 +1347,40 @@ private fun TechnicianJobDetailDialog(
                     }
                 }
 
+                if (order.quoteItems.isNotEmpty()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(Dimens.CardGap),
+                            verticalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
+                        ) {
+                            Text(
+                                text = if (isEn) "Requested items (${order.quoteItems.size})" else "Ítems solicitados (${order.quoteItems.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            order.quoteItems.forEach { item ->
+                                Text(
+                                    text = "• ${item.title}: ${item.summary}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
                 LabeledIconDetailRow(
                     icon = Icons.Filled.Place,
                     label = strings.addressLabel,
-                    value = order.address
+                    value = order.fullAddress.ifBlank {
+                        if (isEn) "Pending client quote approval" else "Pendiente al aprobar cotización"
+                    }
                 )
                 LabeledIconDetailRow(
                     icon = Icons.Filled.CalendarToday,
@@ -1628,19 +1856,25 @@ private fun ClientDashboardContent(
     state: DashboardUiState,
     strings: AppStrings,
     onOpenNotifications: () -> Unit,
-    onOpenMap: (String) -> Unit
+    onOpenClientRequest: (ServiceRequestType) -> Unit,
+    onOpenMap: (String) -> Unit,
+    onRequestAcceptQuote: (ServiceOrder) -> Unit,
+    onRequestRejectQuote: (ServiceOrder) -> Unit
 ) {
     val isEn = strings.isEnglish()
     val isLargeFont = LocalDensity.current.fontScale >= 1.5f
     var isContractedExpanded by rememberSaveable { mutableStateOf(true) }
 
     val activeCount = state.contractedJobs.count {
-        it.status == ServiceStatus.ACCEPTED ||
+        it.status == ServiceStatus.PENDING ||
+            it.status == ServiceStatus.PENDING_QUOTE ||
+            it.status == ServiceStatus.QUOTED ||
+            it.status == ServiceStatus.ACCEPTED ||
             it.status == ServiceStatus.IN_TRANSIT ||
             it.status == ServiceStatus.ARRIVED
     }
     val completedCount = state.contractedJobs.count { it.status == ServiceStatus.COMPLETED }
-    val featuredCardTitle = if (isEn) strings.contractedJobsTitle else "Trabajos contratados"
+    val featuredCardTitle = if (isEn) strings.contractedJobsTitle else "Mis solicitudes y servicios"
     val expandStateDesc = if (isContractedExpanded) {
         if (isEn) "Expanded" else "Expandido"
     } else {
@@ -1683,6 +1917,52 @@ private fun ClientDashboardContent(
             )
         }
     )
+
+    // Menú principal de 3 categorías para el Cliente: Mantenimiento, Cotización y Venta de productos
+    Column(verticalArrangement = Arrangement.spacedBy(Dimens.CardGap)) {
+        SectionHeader(
+            title = if (isEn) "Request a service or purchase" else "¿Qué deseas solicitar hoy?"
+        )
+
+        ClientQuickMenuCard(
+            title = if (isEn) "Maintenance service" else "Servicio de mantenimiento",
+            subtitle = if (isEn) {
+                "Labor, equipment replacement & materials on site"
+            } else {
+                "Mano de obra, cambio de equipos/accesorios y materiales"
+            },
+            icon = Icons.Filled.Build,
+            iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+            iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+            onClick = { onOpenClientRequest(ServiceRequestType.MAINTENANCE) }
+        )
+
+        ClientQuickMenuCard(
+            title = if (isEn) "Quotation" else "Cotización",
+            subtitle = if (isEn) {
+                "Cameras, EZVIZ Wi-Fi, alarms, TP-Link/Hikvision network & LED lamps"
+            } else {
+                "Cámaras, EZVIZ Wi-Fi, alarmas, red TP-Link/Hikvision y lámparas LED"
+            },
+            icon = Icons.Filled.RequestQuote,
+            iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+            onClick = { onOpenClientRequest(ServiceRequestType.QUOTATION) }
+        )
+
+        ClientQuickMenuCard(
+            title = if (isEn) "Product sales" else "Venta de productos",
+            subtitle = if (isEn) {
+                "WD Purple hard drives (1TB-8TB), cameras, DVRs (1-yr warranty) & more"
+            } else {
+                "Discos WD Purple (1TB-8TB), cámaras, DVR (garantía 1 año) y más"
+            },
+            icon = Icons.Filled.ShoppingBag,
+            iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+            onClick = { onOpenClientRequest(ServiceRequestType.PRODUCT_SALE) }
+        )
+    }
 
     // Featured Card — Trabajos contratados (toggles full ordered list of paid/contracted jobs)
     Card(
@@ -1808,10 +2088,79 @@ private fun ClientDashboardContent(
                     ClientContractedJobCard(
                         order = order,
                         strings = strings,
-                        onOpenMap = { onOpenMap(order.id) }
+                        onOpenMap = { onOpenMap(order.id) },
+                        onAcceptQuote = { onRequestAcceptQuote(order) },
+                        onRejectQuote = { onRequestRejectQuote(order) }
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ClientQuickMenuCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    iconContainerColor: Color,
+    iconTint: Color,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .minTouchTarget()
+            .semantics(mergeDescendants = true) {
+                contentDescription = "$title. $subtitle"
+            },
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(Dimens.CardPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Dimens.CardGap)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = iconContainerColor,
+                modifier = Modifier.size(Dimens.AvatarMedium)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(Dimens.IconSize)
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -1821,23 +2170,38 @@ private fun ClientDashboardContent(
 private fun ClientContractedJobCard(
     order: ServiceOrder,
     strings: AppStrings,
-    onOpenMap: () -> Unit
+    onOpenMap: () -> Unit,
+    onAcceptQuote: () -> Unit,
+    onRejectQuote: () -> Unit
 ) {
     val isEn = strings.isEnglish()
     val isActiveForTracking = order.status == ServiceStatus.ACCEPTED ||
         order.status == ServiceStatus.IN_TRANSIT ||
         order.status == ServiceStatus.ARRIVED
+    val isQuotedReadyForDecision = order.status == ServiceStatus.QUOTED
 
     val technicianDisplay = order.technicianName.ifBlank {
         if (isEn) "Pending assignment" else "Por asignar"
     }
     val mapButtonLabel = if (isEn) strings.trackTechnician else "Ver técnico en mapa"
+    val displayedPrice = when {
+        order.paidAmountCop > 0L -> order.paidAmountCop
+        order.quotedTotalCop > 0L -> order.quotedTotalCop
+        else -> 0L
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = BorderStroke(
+            width = if (isQuotedReadyForDecision) 2.dp else 1.dp,
+            color = if (isQuotedReadyForDecision) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        )
     ) {
         Column(
             modifier = Modifier
@@ -1845,14 +2209,20 @@ private fun ClientContractedJobCard(
                 .padding(Dimens.CardPadding),
             verticalArrangement = Arrangement.spacedBy(Dimens.CardGap)
         ) {
-            // Encabezado: estado semántico + valor pagado
+            // Encabezado: tipo + estado semántico + valor
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(Dimens.ItemGap)
             ) {
-                ServiceStatusBadge(status = order.status, strings = strings)
-                if (order.paidAmountCop > 0L) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.MicroGap),
+                    verticalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
+                ) {
+                    RequestTypeBadge(requestType = order.requestType, isEn = isEn)
+                    ServiceStatusBadge(status = order.status, strings = strings)
+                }
+                if (displayedPrice > 0L) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
@@ -1860,20 +2230,20 @@ private fun ClientContractedJobCard(
                         Icon(
                             imageVector = Icons.Filled.Payments,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = Money.ofCop(order.paidAmountCop).toDisplayString(),
+                            text = Money.ofCop(displayedPrice).toDisplayString(),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
             }
 
-            // Filas ordenadas: Problema presentado, Fecha, Técnico asignado
+            // Filas ordenadas: Detalle, Dirección (si existe), Fecha, Técnico asignado
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1887,20 +2257,157 @@ private fun ClientContractedJobCard(
             ) {
                 LabeledIconDetailRow(
                     icon = Icons.Filled.ReportProblem,
-                    label = if (isEn) strings.problemReportedLabel else "Problema presentado",
-                    value = order.problemDescription
+                    label = if (isEn) strings.problemReportedLabel else "Detalle de la solicitud",
+                    value = order.problemDescription.ifBlank { "—" }
                 )
+                if (order.fullAddress.isNotBlank()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    LabeledIconDetailRow(
+                        icon = Icons.Filled.Place,
+                        label = strings.addressLabel,
+                        value = order.fullAddress
+                    )
+                }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 LabeledIconDetailRow(
                     icon = Icons.Filled.CalendarToday,
                     label = strings.dateLabel,
-                    value = order.dateLabel
+                    value = order.dateLabel.ifBlank { "—" }
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 LabeledIconDetailRow(
                     icon = Icons.Filled.Engineering,
                     label = strings.assignedTechnicianLabel,
                     value = technicianDisplay
+                )
+            }
+
+            // Desglose y decisión cuando el técnico ya envió la cotización (QUOTED)
+            if (isQuotedReadyForDecision) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(Dimens.CardGap),
+                        verticalArrangement = Arrangement.spacedBy(Dimens.MicroGap)
+                    ) {
+                        Text(
+                            text = if (isEn) "Technician quotation ready" else "Cotización lista para tu aprobación",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        order.invoiceItems.forEach { line ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${line.quantity}× ${line.productName}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = Money.ofCop(line.lineTotalCop).toDisplayString(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        if (order.laborCostCop > 0L) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (isEn) "Labor" else "Mano de obra",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = Money.ofCop(order.laborCostCop).toDisplayString(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        if (order.quoteNotes.isNotBlank()) {
+                            Text(
+                                text = order.quoteNotes,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isEn) "Quoted total" else "Total cotizado",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = Money.ofCop(order.quotedTotalCop).toDisplayString(),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+
+                val isLargeFont = LocalDensity.current.fontScale >= 1.5f
+                AdaptiveTwoColumnGroup(
+                    isLargeFont = isLargeFont,
+                    first = { mod ->
+                        OutlinedButton(
+                            onClick = onRejectQuote,
+                            modifier = mod.heightIn(min = Dimens.MinTouchTarget),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(Dimens.MicroGap))
+                            Text(
+                                text = if (isEn) "Reject" else "Rechazar",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    },
+                    second = { mod ->
+                        Button(
+                            onClick = onAcceptQuote,
+                            modifier = mod.heightIn(min = Dimens.MinTouchTarget)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(Dimens.MicroGap))
+                            Text(
+                                text = if (isEn) "Accept" else "Aceptar",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 )
             }
 
@@ -1931,6 +2438,106 @@ private fun ClientContractedJobCard(
             }
         }
     }
+}
+
+@Composable
+private fun AcceptQuoteAddressDialog(
+    order: ServiceOrder,
+    isSubmitting: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (address: String, neighborhood: String, clientLocation: GeoPoint?) -> Unit
+) {
+    var address by remember(order.id) { mutableStateOf(order.address) }
+    var neighborhood by remember(order.id) { mutableStateOf(order.neighborhood) }
+    var selectedLocation by remember(order.id) {
+        mutableStateOf(order.clientLocation.takeIf { it.lat != 0.0 || it.lng != 0.0 })
+    }
+    var addressError by remember { mutableStateOf<String?>(null) }
+    var neighborhoodError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.extraLarge,
+        title = {
+            Text(
+                text = "Aceptar cotización",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Dimens.FieldGap)
+            ) {
+                Text(
+                    text = "Total aprobado: ${Money.ofCop(order.quotedTotalCop).toDisplayString()}. " +
+                        "Ingresa tu dirección y barrio o condominio para que el mapa trace la ruta de llegada al técnico.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                M3TextField(
+                    value = address,
+                    onValueChange = {
+                        address = it
+                        addressError = null
+                    },
+                    label = "Dirección de residencia",
+                    isError = addressError != null,
+                    errorMessage = addressError,
+                    supportingText = "Ej. Calle 15 #8-24",
+                    enabled = !isSubmitting
+                )
+                M3TextField(
+                    value = neighborhood,
+                    onValueChange = {
+                        neighborhood = it
+                        neighborhoodError = null
+                    },
+                    label = "Barrio o condominio",
+                    isError = neighborhoodError != null,
+                    errorMessage = neighborhoodError,
+                    supportingText = "Ej. Barrio Centro / Conj. Los Robles",
+                    enabled = !isSubmitting
+                )
+                LocationPinPickerMap(
+                    selectedLocation = selectedLocation,
+                    onLocationSelected = { selectedLocation = it },
+                    mapHeight = 190.dp,
+                    enabled = !isSubmitting
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val a = address.trim()
+                    val n = neighborhood.trim()
+                    addressError = if (a.isBlank()) "La dirección es obligatoria." else null
+                    neighborhoodError = if (n.isBlank()) "El barrio o condominio es obligatorio." else null
+                    if (addressError == null && neighborhoodError == null) {
+                        onConfirm(a, n, selectedLocation)
+                    }
+                },
+                enabled = !isSubmitting,
+                modifier = Modifier.heightIn(min = Dimens.MinTouchTarget)
+            ) {
+                Text(text = "Confirmar y enviar", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isSubmitting,
+                modifier = Modifier.heightIn(min = Dimens.MinTouchTarget)
+            ) {
+                Text(text = "Cancelar")
+            }
+        }
+    )
 }
 
 @Composable

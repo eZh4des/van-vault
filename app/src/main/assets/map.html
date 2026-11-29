@@ -3,24 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VanVault · Mapa de Seguimiento</title>
+  <title>VanVault · Mapa de Navegación</title>
 
-  <!-- Leaflet 1.9.4 & Leaflet Routing Machine 3.2.12 -->
-  <link
-    rel="stylesheet"
-    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-    crossorigin=""
-  />
-  <link
-    rel="stylesheet"
-    href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css"
-    crossorigin=""
-  />
+  <!-- Bundled Local Leaflet 1.9.4 (Zero External CDN Dependencies) -->
+  <link rel="stylesheet" href="leaflet/leaflet.css" />
 
   <style>
     :root {
       --vv-primary: #DC2626;
       --vv-primary-dark: #B91C1C;
+      --vv-unmapped: #D97706;
       --vv-tech: #1D4ED8;
       --vv-tech-ring: rgba(29, 78, 216, 0.28);
       --vv-surface: #FFFFFF;
@@ -67,12 +59,7 @@
 
     /* Dark theme filter applied strictly to map tiles so markers & route retain true color */
     html.dark-mode .leaflet-tile-pane {
-      filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%) saturate(85%);
-    }
-
-    /* Hide Leaflet Routing Machine itinerary panel; Android Compose renders native M3 cards */
-    .leaflet-routing-container {
-      display: none !important;
+      filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%) saturate(85%);
     }
 
     /* Accessible 48x48dp zoom controls (WCAG 2.2 Item 15 & Item 19 single-tap zoom alternative) */
@@ -116,7 +103,7 @@
       background-color: var(--vv-surface) !important;
       color: var(--vv-on-surface-muted) !important;
       opacity: 0.92;
-      font-size: 11px !important;
+      font-size: 10px !important;
       padding: 2px 6px !important;
       border-top-left-radius: 6px;
     }
@@ -201,7 +188,7 @@
       filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.35));
     }
 
-    /* Technician Marker: Distinct circular badge + live radar ring + Van/Wrench icon (WCAG Item 19) */
+    /* Technician Marker: Distinct circular badge + live radar ring + Wrench icon (WCAG Item 19) */
     .vv-pin-tech-wrap {
       position: relative;
       width: 44px;
@@ -276,7 +263,7 @@
     /* Offline / tile-error resilient banner (WCAG Item 12 & Item 19) */
     #map-status-banner {
       position: fixed;
-      top: 12px;
+      bottom: 16px;
       left: 50%;
       transform: translateX(-50%);
       z-index: 1200;
@@ -318,7 +305,7 @@
       outline-offset: 2px;
     }
 
-    /* Fullscreen fallback when Leaflet CDN cannot load offline */
+    /* Fullscreen fallback if local Leaflet assets fail to initialize */
     #offline-fallback {
       display: none;
       position: fixed;
@@ -379,7 +366,7 @@
   <div
     id="map"
     role="application"
-    aria-label="Mapa interactivo de seguimiento de servicio VanVault"
+    aria-label="Mapa interactivo de navegación VanVault"
   ></div>
 
   <div id="map-status-banner" role="status" aria-live="polite">
@@ -394,61 +381,83 @@
     <svg width="56" height="56" viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z" fill="#DC2626"/>
     </svg>
-    <h1>Mapa no disponible sin conexión</h1>
+    <h1>No se pudo iniciar el motor del mapa</h1>
     <p id="offline-fallback-msg">
-      No fue posible cargar las capas del mapa. Revisa tu conexión a Internet e intenta nuevamente.
+      No fue posible inicializar las capas locales del mapa. Intenta recargar la vista.
     </p>
     <button type="button" id="offline-retry-btn" onclick="window.location.reload()">
       Reintentar carga
     </button>
   </div>
 
-  <script
-    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-    crossorigin=""
-  ></script>
-  <script
-    src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.min.js"
-    crossorigin=""
-  ></script>
+  <!-- Bundled Local Leaflet 1.9.4 JS -->
+  <script src="leaflet/leaflet.js"></script>
 
   <script>
     (function () {
       'use strict';
 
-      // Default center: Bogotá, Colombia (matches VanVault demo orders until Android sets markers)
+      // Default center: Bogotá, Colombia (until Android provides service coordinates)
       var DEFAULT_LAT = 4.6698;
       var DEFAULT_LNG = -74.0548;
       var DEFAULT_ZOOM = 14;
       var PRIMARY_RED = '#DC2626';
+      var UNMAPPED_AMBER = '#D97706';
       var TECH_BLUE = '#1D4ED8';
-      var ROUTE_TIMEOUT_MS = 8000;
       var MAX_BREADCRUMB_POINTS = 200;
+      var AUTO_FALLBACK_ERROR_THRESHOLD = 4;
+
+      // Tile Layer Strategy Pattern ($0, no API keys required)
+      var TILE_LAYERS = {
+        transport: {
+          key: 'transport',
+          url: 'https://tileserver.memomaps.de/tilegen/{z}/{x}/{y}.png',
+          options: {
+            maxZoom: 18,
+            maxNativeZoom: 18,
+            attribution:
+              '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · ' +
+              '<a href="https://memomaps.de/">memomaps.de</a>'
+          }
+        },
+        osm: {
+          key: 'osm',
+          url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+          options: {
+            maxZoom: 19,
+            maxNativeZoom: 19,
+            attribution:
+              '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+          }
+        }
+      };
 
       var map = null;
-      var tileLayer = null;
+      var activeTileLayer = null;
+      var activeTileLayerKey = 'transport';
       var clientMarker = null;
       var technicianMarker = null;
-      var routingControl = null;
       var routeLayerGroup = null;
-      var routeFallbackTimer = null;
+      var routeCasingLayers = [];
+      var lastRouteAllPoints = [];
       var breadcrumbPolyline = null;
       var breadcrumbCoords = [];
       var techAnimationFrame = null;
 
       var isDarkMode = false;
-      var followMode = false;
-      var routeRequestId = 0;
+      var followMode = true;
       var tileErrorCount = 0;
       var tileLoadCount = 0;
       var lastTileErrorNotifiedAt = 0;
-      var mapInitialized = false;
 
       var prefersReducedMotion =
         typeof window.matchMedia === 'function' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-      // Safe Android @JavascriptInterface bridge helpers
+      // =====================================================================
+      // SAFE ANDROID @JavascriptInterface BRIDGE HELPERS
+      // =====================================================================
+
       function notifyMapReady() {
         try {
           if (window.VanVaultMapBridge && typeof window.VanVaultMapBridge.onMapReady === 'function') {
@@ -469,18 +478,32 @@
         }
       }
 
-      function notifyRouteMetrics(distanceMeters, durationSeconds) {
+      function notifyUserMapDrag() {
+        try {
+          if (window.VanVaultMapBridge && typeof window.VanVaultMapBridge.onUserMapDrag === 'function') {
+            window.VanVaultMapBridge.onUserMapDrag();
+          }
+        } catch (err) {
+          console.warn('VanVaultMapBridge.onUserMapDrag error:', err);
+        }
+      }
+
+      function notifyTileLayerChanged(layerKey) {
         try {
           if (
             window.VanVaultMapBridge &&
-            typeof window.VanVaultMapBridge.onRouteCalculated === 'function'
+            typeof window.VanVaultMapBridge.onTileLayerChanged === 'function'
           ) {
-            window.VanVaultMapBridge.onRouteCalculated(distanceMeters, durationSeconds);
+            window.VanVaultMapBridge.onTileLayerChanged(String(layerKey));
           }
         } catch (err) {
-          // Optional bridge callback; ignore if not implemented on Android side
+          console.warn('VanVaultMapBridge.onTileLayerChanged error:', err);
         }
       }
+
+      // =====================================================================
+      // VALIDATION, UI HELPERS & MARKER FACTORIES
+      // =====================================================================
 
       function isValidCoord(lat, lng) {
         return (
@@ -491,7 +514,8 @@
           lat >= -90 &&
           lat <= 90 &&
           lng >= -180 &&
-          lng <= 180
+          lng <= 180 &&
+          !(lat === 0 && lng === 0)
         );
       }
 
@@ -502,6 +526,35 @@
           .replace(/>/g, '&gt;')
           .replace(/"/g, '&quot;')
           .replace(/'/g, '&#39;');
+      }
+
+      function parseLatLngPairs(payload) {
+        if (payload == null) return [];
+        var raw = payload;
+        if (typeof payload === 'string') {
+          var trimmed = payload.trim();
+          if (!trimmed) return [];
+          try {
+            raw = JSON.parse(trimmed);
+          } catch (err) {
+            console.warn('Invalid route JSON payload:', err);
+            return [];
+          }
+        }
+        if (!Array.isArray(raw)) return [];
+
+        var result = [];
+        for (var i = 0; i < raw.length; i++) {
+          var pair = raw[i];
+          if (Array.isArray(pair) && pair.length >= 2) {
+            var lat = Number(pair[0]);
+            var lng = Number(pair[1]);
+            if (isValidCoord(lat, lng)) {
+              result.push([lat, lng]);
+            }
+          }
+        }
+        return result;
       }
 
       function showBanner(message) {
@@ -554,7 +607,7 @@
         });
       }
 
-      // Distinct Technician Marker: Circle + Radar Pulse (#1D4ED8) + Wrench/Van SVG Icon + Text Tag (WCAG Item 19)
+      // Distinct Technician Marker: Circle + Radar Pulse (#1D4ED8) + Wrench SVG Icon + Text Tag
       function createTechnicianDivIcon(label) {
         var safeLabel = escapeHtml(label || 'Técnico');
         var html =
@@ -592,33 +645,101 @@
         return isDarkMode ? '#0F172A' : '#FFFFFF';
       }
 
-      function buildPolylinePair(latLngs, dashed) {
-        var casing = L.polyline(latLngs, {
-          color: getCasingColor(),
-          weight: 8,
-          opacity: 0.85,
-          lineCap: 'round',
-          lineJoin: 'round',
-          dashArray: dashed ? '10, 10' : null,
-          interactive: false
-        });
+      // =====================================================================
+      // TILE LAYER STRATEGY + AUTOMATIC FALLBACK RESILIENCE
+      // =====================================================================
 
-        var primary = L.polyline(latLngs, {
-          color: PRIMARY_RED,
-          weight: 5,
-          opacity: 0.95,
-          lineCap: 'round',
-          lineJoin: 'round',
-          dashArray: dashed ? '10, 10' : null,
-          interactive: false
-        });
-
-        return L.featureGroup([casing, primary]);
+      function normalizeTileLayerKey(layerKey) {
+        return String(layerKey || '').toLowerCase() === 'osm' ? 'osm' : 'transport';
       }
 
-      function fitBoundsIncludingMarkers(extraBounds) {
+      function applyTileLayer(layerKey, notifyAndroid) {
         if (!map) return;
-        var bounds = extraBounds ? L.latLngBounds(extraBounds) : L.latLngBounds([]);
+
+        var normalizedKey = normalizeTileLayerKey(layerKey);
+        if (activeTileLayer && activeTileLayerKey === normalizedKey) {
+          return;
+        }
+
+        if (activeTileLayer) {
+          activeTileLayer.off();
+          map.removeLayer(activeTileLayer);
+          activeTileLayer = null;
+        }
+
+        var strategy = TILE_LAYERS[normalizedKey];
+        activeTileLayerKey = strategy.key;
+        tileErrorCount = 0;
+        tileLoadCount = 0;
+
+        var layer = L.tileLayer(strategy.url, strategy.options);
+
+        layer.on('tileload', function () {
+          if (layer !== activeTileLayer) return;
+          tileLoadCount += 1;
+          tileErrorCount = 0;
+          hideBanner();
+        });
+
+        layer.on('tileerror', function () {
+          if (layer !== activeTileLayer) return;
+          tileErrorCount += 1;
+
+          // Automatic silent fallback: if TRANSPORT fails 4+ times with 0 successful loads, switch to OSM_STANDARD
+          if (
+            activeTileLayerKey === 'transport' &&
+            tileErrorCount >= AUTO_FALLBACK_ERROR_THRESHOLD &&
+            tileLoadCount === 0
+          ) {
+            applyTileLayer('osm', true);
+            return;
+          }
+
+          var now = Date.now();
+          var shouldNotify =
+            (!navigator.onLine || (tileErrorCount >= 4 && tileLoadCount === 0) || tileErrorCount >= 8) &&
+            now - lastTileErrorNotifiedAt > 6000;
+
+          if (shouldNotify) {
+            lastTileErrorNotifiedAt = now;
+            var msg = !navigator.onLine
+              ? 'Sin conexión a Internet. Los mapas requieren red activa.'
+              : 'Error al descargar los mosaicos del mapa.';
+            showBanner(msg);
+            notifyMapError(msg);
+          }
+        });
+
+        activeTileLayer = layer.addTo(map);
+
+        if (notifyAndroid) {
+          notifyTileLayerChanged(activeTileLayerKey);
+        }
+      }
+
+      // =====================================================================
+      // HYBRID ROUTE RENDERING & VIEWPORT HELPERS
+      // =====================================================================
+
+      function clearRouteInternal() {
+        routeCasingLayers = [];
+        lastRouteAllPoints = [];
+        if (routeLayerGroup && map) {
+          try {
+            map.removeLayer(routeLayerGroup);
+          } catch (err) {
+            console.warn('Error removing routeLayerGroup:', err);
+          }
+          routeLayerGroup = null;
+        }
+      }
+
+      function fitBoundsIncludingMarkers(extraPoints) {
+        if (!map) return;
+        var bounds =
+          Array.isArray(extraPoints) && extraPoints.length > 0
+            ? L.latLngBounds(extraPoints)
+            : L.latLngBounds([]);
 
         if (clientMarker) {
           bounds.extend(clientMarker.getLatLng());
@@ -632,7 +753,8 @@
             map.setView(bounds.getCenter(), 15, { animate: !prefersReducedMotion });
           } else {
             map.fitBounds(bounds, {
-              padding: [56, 56],
+              paddingTopLeft: [48, 96],
+              paddingBottomRight: [56, 64],
               maxZoom: 17,
               animate: !prefersReducedMotion
             });
@@ -640,49 +762,15 @@
         }
       }
 
-      function drawFallbackStraightRoute(lat1, lng1, lat2, lng2) {
-        if (!map) return;
-        if (routeLayerGroup) {
-          map.removeLayer(routeLayerGroup);
-          routeLayerGroup = null;
-        }
-        var points = [
-          [lat1, lng1],
-          [lat2, lng2]
-        ];
-        routeLayerGroup = buildPolylinePair(points, true).addTo(map);
-        fitBoundsIncludingMarkers(points);
-      }
-
-      function clearRouteInternal() {
-        routeRequestId += 1;
-        if (routeFallbackTimer) {
-          clearTimeout(routeFallbackTimer);
-          routeFallbackTimer = null;
-        }
-        if (routingControl && map) {
-          try {
-            map.removeControl(routingControl);
-          } catch (err) {
-            console.warn('Error removing routingControl:', err);
-          }
-          routingControl = null;
-        }
-        if (routeLayerGroup && map) {
-          try {
-            map.removeLayer(routeLayerGroup);
-          } catch (err) {
-            console.warn('Error removing routeLayerGroup:', err);
-          }
-          routeLayerGroup = null;
-        }
-      }
+      // =====================================================================
+      // MAP INITIALIZATION
+      // =====================================================================
 
       function initMap() {
         if (typeof L === 'undefined') {
-          var offlineMsg = 'No se pudo cargar LeafletJS. Verifica tu conexión a Internet.';
-          showOfflineFallback(offlineMsg);
-          notifyMapError(offlineMsg);
+          var localErrorMsg = 'No se pudo cargar LeafletJS local.';
+          showOfflineFallback(localErrorMsg);
+          notifyMapError(localErrorMsg);
           return;
         }
 
@@ -693,43 +781,25 @@
           attributionControl: true
         });
 
+        // Position zoom controls at bottom-left so top overlay banner & layer switcher stay unobstructed
         L.control
           .zoom({
-            position: 'topleft',
+            position: 'bottomleft',
             zoomInTitle: 'Acercar mapa',
             zoomOutTitle: 'Alejar mapa'
           })
           .addTo(map);
 
-        tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          maxZoom: 19,
-          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-        });
+        // Default tile strategy: lightweight OSM Transport (with automatic OSM Standard fallback)
+        applyTileLayer('transport', false);
 
-        tileLayer.on('tileload', function () {
-          tileLoadCount += 1;
-          tileErrorCount = 0;
-          hideBanner();
-        });
-
-        tileLayer.on('tileerror', function () {
-          tileErrorCount += 1;
-          var now = Date.now();
-          var shouldNotify =
-            (!navigator.onLine || (tileErrorCount >= 3 && tileLoadCount === 0) || tileErrorCount >= 6) &&
-            now - lastTileErrorNotifiedAt > 6000;
-
-          if (shouldNotify) {
-            lastTileErrorNotifiedAt = now;
-            var msg = !navigator.onLine
-              ? 'Sin conexión a Internet. Los mapas requieren red activa.'
-              : 'Error al descargar los mosaicos de OpenStreetMap.';
-            showBanner(msg);
-            notifyMapError(msg);
+        // Manual Pan/Zoom Protection: pause auto-follow immediately when user drags the map
+        map.on('dragstart', function () {
+          if (followMode === true) {
+            followMode = false;
+            notifyUserMapDrag();
           }
         });
-
-        tileLayer.addTo(map);
 
         // Retry button inside status banner
         var retryBtn = document.getElementById('banner-retry-btn');
@@ -737,13 +807,13 @@
           retryBtn.addEventListener('click', function () {
             hideBanner();
             tileErrorCount = 0;
-            if (tileLayer) {
-              tileLayer.redraw();
+            if (activeTileLayer) {
+              activeTileLayer.redraw();
             }
           });
         }
 
-        // Connectivity lifecycle handlers (Item 12)
+        // Connectivity lifecycle handlers
         window.addEventListener('offline', function () {
           var msg = 'Conexión perdida. Mostrando última vista disponible.';
           showBanner(msg);
@@ -753,8 +823,8 @@
         window.addEventListener('online', function () {
           hideBanner();
           tileErrorCount = 0;
-          if (tileLayer) {
-            tileLayer.redraw();
+          if (activeTileLayer) {
+            activeTileLayer.redraw();
           }
         });
 
@@ -766,7 +836,6 @@
         });
 
         map.whenReady(function () {
-          mapInitialized = true;
           map.invalidateSize();
           notifyMapReady();
         });
@@ -775,6 +844,10 @@
       // =====================================================================
       // GLOBAL JS API EXPOSED TO ANDROID WEBVIEW (window.*)
       // =====================================================================
+
+      window.setTileLayer = function (layerKey) {
+        applyTileLayer(layerKey, false);
+      };
 
       window.setClientMarker = function (lat, lng, label) {
         var parsedLat = Number(lat);
@@ -800,7 +873,7 @@
             .bindPopup(popupHtml);
         }
 
-        if (!technicianMarker && !routeLayerGroup && !routingControl) {
+        if (!technicianMarker && !routeLayerGroup) {
           map.setView([parsedLat, parsedLng], Math.max(map.getZoom(), 15), {
             animate: !prefersReducedMotion
           });
@@ -842,149 +915,80 @@
         }
       };
 
-      window.drawRoute = function (lat1, lng1, lat2, lng2) {
-        var startLat = Number(lat1);
-        var startLng = Number(lng1);
-        var endLat = Number(lat2);
-        var endLng = Number(lng2);
+      window.drawHybridRoute = function (roadPointsJson, tailPointsJson, shouldFitBounds) {
+        if (!map) return;
 
-        if (!map || !isValidCoord(startLat, startLng) || !isValidCoord(endLat, endLng)) {
-          return;
-        }
+        var roadPoints = parseLatLngPairs(roadPointsJson);
+        var tailPoints = parseLatLngPairs(tailPointsJson);
 
         clearRouteInternal();
 
-        // Immediate viewport feedback while route resolves (<100ms, Item 11)
-        fitBoundsIncludingMarkers([
-          [startLat, startLng],
-          [endLat, endLng]
-        ]);
-
-        // Fallback if Leaflet Routing Machine did not load from CDN
-        if (typeof L.Routing === 'undefined' || typeof L.Routing.control !== 'function') {
-          drawFallbackStraightRoute(startLat, startLng, endLat, endLng);
+        if (roadPoints.length < 2 && tailPoints.length < 2) {
           return;
         }
 
-        var currentRequestId = routeRequestId;
-        var resolved = false;
+        var layers = [];
+        var casingColor = getCasingColor();
 
-        routeFallbackTimer = setTimeout(function () {
-          if (!resolved && currentRequestId === routeRequestId) {
-            drawFallbackStraightRoute(startLat, startLng, endLat, endLng);
-          }
-        }, ROUTE_TIMEOUT_MS);
-
-        try {
-          routingControl = L.Routing.control({
-            waypoints: [L.latLng(startLat, startLng), L.latLng(endLat, endLng)],
-            router: L.Routing.osrmv1({
-              serviceUrl: 'https://router.project-osrm.org/route/v1',
-              profile: 'driving',
-              timeout: ROUTE_TIMEOUT_MS
-            }),
-            addWaypoints: false,
-            draggableWaypoints: false,
-            routeWhileDragging: false,
-            fitSelectedRoutes: false,
-            show: false,
-            showAlternatives: false,
-            createMarker: function () {
-              return null;
-            },
-            lineOptions: {
-              styles: [
-                { color: getCasingColor(), opacity: 0.85, weight: 8 },
-                { color: PRIMARY_RED, opacity: 0.95, weight: 5 }
-              ],
-              extendToWaypoints: true,
-              missingRouteTolerance: 0
-            }
+        // 1. Mapped road polyline: high-contrast solid red (#DC2626) + casing
+        if (roadPoints.length >= 2) {
+          var roadCasing = L.polyline(roadPoints, {
+            color: casingColor,
+            weight: 8,
+            opacity: 0.88,
+            lineCap: 'round',
+            lineJoin: 'round',
+            interactive: false
           });
-
-          routingControl.on('routesfound', function (event) {
-            if (currentRequestId !== routeRequestId) return;
-            resolved = true;
-            if (routeFallbackTimer) {
-              clearTimeout(routeFallbackTimer);
-              routeFallbackTimer = null;
-            }
-            if (routeLayerGroup && map) {
-              map.removeLayer(routeLayerGroup);
-              routeLayerGroup = null;
-            }
-            if (event && event.routes && event.routes.length > 0) {
-              var route = event.routes[0];
-              if (route.coordinates && route.coordinates.length > 0) {
-                fitBoundsIncludingMarkers(route.coordinates);
-              }
-              if (route.summary) {
-                notifyRouteMetrics(route.summary.totalDistance, route.summary.totalTime);
-              }
-            }
+          var roadLine = L.polyline(roadPoints, {
+            color: PRIMARY_RED,
+            weight: 5,
+            opacity: 0.96,
+            lineCap: 'round',
+            lineJoin: 'round',
+            interactive: false
           });
+          routeCasingLayers.push(roadCasing);
+          layers.push(roadCasing, roadLine);
+        }
 
-          routingControl.on('routingerror', function () {
-            if (currentRequestId !== routeRequestId) return;
-            resolved = true;
-            if (routeFallbackTimer) {
-              clearTimeout(routeFallbackTimer);
-              routeFallbackTimer = null;
-            }
-            drawFallbackStraightRoute(startLat, startLng, endLat, endLng);
+        // 2. Unmapped neighborhood tail or direct fallback: distinct dashed amber (#D97706) + casing
+        if (tailPoints.length >= 2) {
+          var tailCasing = L.polyline(tailPoints, {
+            color: casingColor,
+            weight: 7,
+            opacity: 0.86,
+            dashArray: '8, 10',
+            lineCap: 'round',
+            lineJoin: 'round',
+            interactive: false
           });
+          var tailLine = L.polyline(tailPoints, {
+            color: UNMAPPED_AMBER,
+            weight: 4,
+            opacity: 0.96,
+            dashArray: '8, 10',
+            lineCap: 'round',
+            lineJoin: 'round',
+            interactive: false
+          });
+          routeCasingLayers.push(tailCasing);
+          layers.push(tailCasing, tailLine);
+        }
 
-          routingControl.addTo(map);
-        } catch (err) {
-          resolved = true;
-          if (routeFallbackTimer) {
-            clearTimeout(routeFallbackTimer);
-            routeFallbackTimer = null;
-          }
-          drawFallbackStraightRoute(startLat, startLng, endLat, endLng);
+        if (layers.length > 0) {
+          routeLayerGroup = L.featureGroup(layers).addTo(map);
+          lastRouteAllPoints = roadPoints.concat(tailPoints);
+        }
+
+        // CRITICAL: Only fit bounds when explicitly requested; never hijack zoom on GPS ticks or background reroutes
+        if (shouldFitBounds === true) {
+          fitBoundsIncludingMarkers(lastRouteAllPoints);
         }
       };
 
-      window.drawRouteGeoJson = function (geoJsonCoordsJson) {
-        if (!map || geoJsonCoordsJson == null) return;
-
-        var parsed;
-        try {
-          parsed =
-            typeof geoJsonCoordsJson === 'string'
-              ? JSON.parse(geoJsonCoordsJson)
-              : geoJsonCoordsJson;
-        } catch (err) {
-          console.warn('Invalid GeoJSON coordinates payload:', err);
-          return;
-        }
-
-        // Accept raw [[lng, lat], ...] array or GeoJSON LineString { coordinates: [...] }
-        var rawCoords = Array.isArray(parsed)
-          ? parsed
-          : parsed && Array.isArray(parsed.coordinates)
-          ? parsed.coordinates
-          : null;
-
-        if (!rawCoords || rawCoords.length < 2) return;
-
-        var latLngs = [];
-        for (var i = 0; i < rawCoords.length; i++) {
-          var pair = rawCoords[i];
-          if (Array.isArray(pair) && pair.length >= 2) {
-            var lng = Number(pair[0]);
-            var lat = Number(pair[1]);
-            if (isValidCoord(lat, lng)) {
-              latLngs.push([lat, lng]);
-            }
-          }
-        }
-
-        if (latLngs.length < 2) return;
-
-        clearRouteInternal();
-        routeLayerGroup = buildPolylinePair(latLngs, false).addTo(map);
-        fitBoundsIncludingMarkers(latLngs);
+      window.fitRouteBounds = function () {
+        fitBoundsIncludingMarkers(lastRouteAllPoints.length > 0 ? lastRouteAllPoints : null);
       };
 
       window.updateTechnicianPosition = function (lat, lng, shouldCenter) {
@@ -994,7 +998,7 @@
 
         if (!technicianMarker) {
           window.setTechnicianMarker(targetLat, targetLng, 'Técnico');
-          if (followMode || shouldCenter === true) {
+          if (followMode && shouldCenter !== false) {
             map.panTo([targetLat, targetLng], { animate: !prefersReducedMotion });
           }
           return;
@@ -1018,7 +1022,6 @@
 
           var step = function (now) {
             var progress = Math.min((now - startTime) / durationMs, 1);
-            // Ease-out cubic
             var eased = 1 - Math.pow(1 - progress, 3);
             var nextLat = startLatLng.lat + deltaLat * eased;
             var nextLng = startLatLng.lng + deltaLng * eased;
@@ -1055,7 +1058,8 @@
           }
         }
 
-        if (followMode || shouldCenter === true) {
+        // Pan smoothly without changing the user's current zoom level
+        if (followMode && shouldCenter !== false) {
           map.panTo([targetLat, targetLng], { animate: !prefersReducedMotion });
         }
       };
@@ -1069,7 +1073,7 @@
         var parsedLng = Number(lng);
         if (!map || !isValidCoord(parsedLat, parsedLng)) return;
 
-        var parsedZoom = typeof zoom === 'number' && isFinite(zoom) ? zoom : DEFAULT_ZOOM;
+        var parsedZoom = typeof zoom === 'number' && isFinite(zoom) ? zoom : map.getZoom();
         var clampedZoom = Math.max(3, Math.min(19, parsedZoom));
         map.setView([parsedLat, parsedLng], clampedZoom, { animate: !prefersReducedMotion });
       };
@@ -1089,11 +1093,10 @@
           document.documentElement.classList.remove('dark-mode');
         }
 
-        // Update active route casing contrast if a GeoJSON/fallback polyline is shown
-        if (routeLayerGroup && typeof routeLayerGroup.getLayers === 'function') {
-          var layers = routeLayerGroup.getLayers();
-          if (layers.length > 0 && typeof layers[0].setStyle === 'function') {
-            layers[0].setStyle({ color: getCasingColor() });
+        var casingColor = getCasingColor();
+        for (var i = 0; i < routeCasingLayers.length; i++) {
+          if (routeCasingLayers[i] && typeof routeCasingLayers[i].setStyle === 'function') {
+            routeCasingLayers[i].setStyle({ color: casingColor });
           }
         }
       };

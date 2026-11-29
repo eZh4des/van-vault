@@ -367,7 +367,7 @@ val SpanishStrings = AppStrings(
     acquiredLabel = "Adquiridos",
     soldLabel = "Vendidos",
     technicianSalesByUserTitle = "Ventas por técnico",
-    noSalesData = "No hay datos de ventas registrados todavía.",
+    noSalesData = "Ninguna venta realizada por el momento",
 
     // Settings / Profile
     settingsTitle = "Ajustes",
@@ -439,7 +439,7 @@ val SpanishStrings = AppStrings(
     // Map
     mapTitle = "Mapa y seguimiento",
     destinationAddress = "Dirección de destino",
-    openInMaps = "Abrir en Google Maps",
+    openInMaps = "Trazar ruta en app",
     onTheWayButton = "En camino",
     arrivedButton = "Llegué al sitio",
     completeJobButton = "Completar trabajo",
@@ -594,7 +594,7 @@ val EnglishStrings = AppStrings(
     acquiredLabel = "Acquired",
     soldLabel = "Sold",
     technicianSalesByUserTitle = "Sales by technician",
-    noSalesData = "No sales data recorded yet.",
+    noSalesData = "No sales recorded yet",
 
     // Settings / Profile
     settingsTitle = "Settings",
@@ -666,7 +666,7 @@ val EnglishStrings = AppStrings(
     // Map
     mapTitle = "Map & tracking",
     destinationAddress = "Destination address",
-    openInMaps = "Open in Google Maps",
+    openInMaps = "Trace in-app route",
     onTheWayButton = "On the way",
     arrivedButton = "Arrived on site",
     completeJobButton = "Complete job",

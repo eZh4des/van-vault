@@ -9,9 +9,16 @@ import com.vanvault.android.domain.model.ServiceOrder
 import com.vanvault.android.domain.model.ServiceStatus
 import com.vanvault.android.domain.model.UserRole
 import com.vanvault.android.domain.model.UserSettings
+import com.vanvault.android.domain.navigation.AddressGeocoder
+import com.vanvault.android.domain.navigation.CalculatedRoute
+import com.vanvault.android.domain.navigation.GeoMath
+import com.vanvault.android.domain.navigation.InAppNavigationEngine
+import com.vanvault.android.domain.navigation.NavigationSnapshot
+import com.vanvault.android.domain.navigation.RouteProvider
 import com.vanvault.android.domain.repository.ServiceRepository
 import com.vanvault.android.domain.repository.SettingsRepository
 import com.vanvault.android.domain.repository.UserRepository
+import com.vanvault.android.ui.screens.map.MapTileLayer
 import com.vanvault.android.ui.util.NotificationHelper
 import com.vanvault.android.ui.util.VanVaultNotificationType
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -27,17 +34,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.Locale
 import javax.inject.Inject
-import kotlin.math.atan2
 import kotlin.math.ceil
-import kotlin.math.cos
-import kotlin.math.pow
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 data class MapUiState(
     val isLoading: Boolean = true,
@@ -49,7 +47,12 @@ data class MapUiState(
     val availableServices: List<ServiceOrder> = emptyList(),
     val clientLocation: GeoPoint? = null,
     val technicianLocation: GeoPoint? = null,
-    val routeGeoJsonCoords: String? = null,
+    val activeRoute: CalculatedRoute? = null,
+    val routeDrawVersion: Int = 0,
+    val shouldFitBoundsOnNextDraw: Boolean = true,
+    val navigationSnapshot: NavigationSnapshot = NavigationSnapshot(),
+    val selectedTileLayer: MapTileLayer = MapTileLayer.TRANSPORT,
+    val isGeocodingAddress: Boolean = false,
     val routeDistanceKm: Double? = null,
     val routeDurationMin: Int? = null,
     val isTrackingLive: Boolean = false,
@@ -63,20 +66,25 @@ class MapViewModel @Inject constructor(
     private val serviceRepository: ServiceRepository,
     private val userRepository: UserRepository,
     private val settingsRepository: SettingsRepository,
-    private val locationService: LocationService
+    private val locationService: LocationService,
+    private val routeProvider: RouteProvider,
+    private val addressGeocoder: AddressGeocoder
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MapUiState())
     val uiState: StateFlow<MapUiState> = _uiState.asStateFlow()
 
+    private val navigationEngine = InAppNavigationEngine()
+
     private var currentDisplayName: String = ""
     private var observedTechnicianUid: String? = null
-    private var lastRouteOrigin: GeoPoint? = null
+    private var lastGeocodedOrderKey: String? = null
 
     private var loadJob: Job? = null
     private var techLocationObserverJob: Job? = null
     private var trackingJob: Job? = null
     private var routeJob: Job? = null
+    private var geocodeJob: Job? = null
 
     init {
         observeCurrentUserProfile()
@@ -111,12 +119,14 @@ class MapViewModel @Inject constructor(
                         orders.firstOrNull { it.id == active.id }
                     }
 
+                    val updatedDirectClientLoc = updatedActive?.clientLocation
+                        ?.takeIf { GeoMath.isValidCoordinate(it) }
+
                     _uiState.update { state ->
                         state.copy(
                             availableServices = orders,
                             activeService = updatedActive ?: state.activeService,
-                            clientLocation = updatedActive?.clientLocation?.takeIf { it.isValidCoord() }
-                                ?: state.clientLocation
+                            clientLocation = updatedDirectClientLoc ?: state.clientLocation
                         )
                     }
 
@@ -125,6 +135,14 @@ class MapViewModel @Inject constructor(
                         updatedActive.technicianId != observedTechnicianUid
                     ) {
                         startObservingTechnicianLocation(updatedActive.technicianId)
+                    }
+
+                    if (updatedActive != null &&
+                        updatedDirectClientLoc == null &&
+                        _uiState.value.clientLocation == null &&
+                        updatedActive.fullAddress.isNotBlank()
+                    ) {
+                        launchGeocodeFallbackIfNeeded(updatedActive)
                     }
                 }
         }
@@ -143,11 +161,14 @@ class MapViewModel @Inject constructor(
             }
 
             val resolvedOrder = resolveServiceOrder(serviceId, role, uid)
-            val clientLoc = resolvedOrder.clientLocation.takeIf { it.isValidCoord() }
-            val isSameService = _uiState.value.activeService?.id == resolvedOrder.id
+            val directClientLoc = resolvedOrder?.clientLocation?.takeIf { GeoMath.isValidCoordinate(it) }
+            val isSameService = resolvedOrder != null && _uiState.value.activeService?.id == resolvedOrder.id
 
             if (!isSameService) {
-                lastRouteOrigin = null
+                routeJob?.cancel()
+                geocodeJob?.cancel()
+                lastGeocodedOrderKey = null
+                navigationEngine.reset()
             }
 
             _uiState.update { state ->
@@ -156,15 +177,30 @@ class MapViewModel @Inject constructor(
                     currentRole = role,
                     currentUid = uid,
                     activeService = resolvedOrder,
-                    clientLocation = clientLoc,
+                    clientLocation = directClientLoc ?: if (isSameService) state.clientLocation else null,
                     technicianLocation = if (isSameService) state.technicianLocation else null,
-                    routeGeoJsonCoords = if (isSameService) state.routeGeoJsonCoords else null,
+                    activeRoute = if (isSameService) state.activeRoute else null,
+                    routeDrawVersion = if (isSameService) state.routeDrawVersion else state.routeDrawVersion + 1,
+                    shouldFitBoundsOnNextDraw = true,
+                    navigationSnapshot = if (isSameService) state.navigationSnapshot else navigationEngine.currentSnapshot(),
                     routeDistanceKm = if (isSameService) state.routeDistanceKm else null,
                     routeDurationMin = if (isSameService) state.routeDurationMin else null
                 )
             }
 
-            if (resolvedOrder.technicianId.isNotBlank()) {
+            // Fallback de geocodificación cuando la orden no tiene coordenadas válidas
+            var effectiveClientLoc = _uiState.value.clientLocation
+            if (effectiveClientLoc == null &&
+                resolvedOrder != null &&
+                resolvedOrder.fullAddress.isNotBlank()
+            ) {
+                effectiveClientLoc = geocodeOrderAddress(resolvedOrder)
+                if (GeoMath.isValidCoordinate(effectiveClientLoc)) {
+                    _uiState.update { it.copy(clientLocation = effectiveClientLoc) }
+                }
+            }
+
+            if (resolvedOrder != null && resolvedOrder.technicianId.isNotBlank()) {
                 startObservingTechnicianLocation(resolvedOrder.technicianId)
             } else {
                 techLocationObserverJob?.cancel()
@@ -174,20 +210,33 @@ class MapViewModel @Inject constructor(
             val isTechnicianOrAdmin = role == UserRole.TECHNICIAN || role == UserRole.ADMIN
             if (isTechnicianOrAdmin && locationService.hasLocationPermission()) {
                 val deviceLocation = locationService.getCurrentLocation()
-                if (deviceLocation != null && deviceLocation.isValidCoord()) {
+                if (deviceLocation != null && GeoMath.isValidCoordinate(deviceLocation)) {
                     _uiState.update { it.copy(technicianLocation = deviceLocation) }
-                    if (clientLoc != null) {
-                        fetchOsrmRoute(deviceLocation, clientLoc)
+                    if (effectiveClientLoc != null && GeoMath.isValidCoordinate(effectiveClientLoc)) {
+                        calculateInAppRoute(
+                            origin = deviceLocation,
+                            destination = effectiveClientLoc,
+                            isReroute = false
+                        )
                     }
                 }
             } else {
                 val currentTech = _uiState.value.technicianLocation
-                if (currentTech != null && currentTech.isValidCoord() && clientLoc != null) {
-                    fetchOsrmRoute(currentTech, clientLoc)
+                if (currentTech != null &&
+                    GeoMath.isValidCoordinate(currentTech) &&
+                    effectiveClientLoc != null &&
+                    GeoMath.isValidCoordinate(effectiveClientLoc)
+                ) {
+                    calculateInAppRoute(
+                        origin = currentTech,
+                        destination = effectiveClientLoc,
+                        isReroute = false
+                    )
                 }
             }
 
-            if (isTechnicianOrAdmin &&
+            if (resolvedOrder != null &&
+                isTechnicianOrAdmin &&
                 resolvedOrder.status == ServiceStatus.IN_TRANSIT &&
                 (resolvedOrder.technicianId.isBlank() || resolvedOrder.technicianId == uid)
             ) {
@@ -203,7 +252,7 @@ class MapViewModel @Inject constructor(
         serviceId: String?,
         role: UserRole,
         uid: String
-    ): ServiceOrder {
+    ): ServiceOrder? {
         if (!serviceId.isNullOrBlank()) {
             serviceRepository.getServiceById(serviceId)?.let { return it }
         }
@@ -224,7 +273,8 @@ class MapViewModel @Inject constructor(
                 ServiceStatus.PENDING
             )
 
-            if (role == UserRole.CLIENT && uid.isNotBlank()) {
+            if (role == UserRole.CLIENT) {
+                if (uid.isBlank()) return null
                 orders.firstOrNull {
                     it.clientId == uid &&
                         (it.status == ServiceStatus.IN_TRANSIT || it.status == ServiceStatus.ARRIVED)
@@ -233,20 +283,55 @@ class MapViewModel @Inject constructor(
                 orders.firstOrNull { it.clientId == uid && it.status in activeStatuses }
                     ?.let { return it }
 
-                orders.firstOrNull { it.clientId == uid }?.let { return it }
-            }
-
-            if (role == UserRole.CLIENT) {
-                orders.firstOrNull {
-                    it.status == ServiceStatus.IN_TRANSIT || it.status == ServiceStatus.ARRIVED
-                }?.let { return it }
+                return orders.firstOrNull { it.clientId == uid }
             }
 
             orders.firstOrNull { it.status in activeStatuses }?.let { return it }
             orders.firstOrNull()?.let { return it }
         }
 
-        return ServiceRepository.sampleOrdersForDemo().first()
+        return null
+    }
+
+    private fun launchGeocodeFallbackIfNeeded(order: ServiceOrder) {
+        val key = "${order.id}|${order.fullAddress}"
+        if (lastGeocodedOrderKey == key || geocodeJob?.isActive == true) return
+
+        geocodeJob = viewModelScope.launch {
+            val geocoded = geocodeOrderAddress(order)
+            if (geocoded != null && GeoMath.isValidCoordinate(geocoded)) {
+                _uiState.update { it.copy(clientLocation = geocoded) }
+                val origin = _uiState.value.technicianLocation
+                if (origin != null &&
+                    GeoMath.isValidCoordinate(origin) &&
+                    !_uiState.value.isCalculatingRoute
+                ) {
+                    calculateInAppRoute(origin, geocoded, isReroute = false)
+                }
+            }
+        }
+    }
+
+    private suspend fun geocodeOrderAddress(order: ServiceOrder): GeoPoint? {
+        if (order.fullAddress.isBlank()) return null
+        val key = "${order.id}|${order.fullAddress}"
+        lastGeocodedOrderKey = key
+
+        _uiState.update { it.copy(isGeocodingAddress = true) }
+        return try {
+            withContext(Dispatchers.IO) {
+                addressGeocoder.geocodeColombiaAddress(
+                    address = order.address,
+                    neighborhood = order.neighborhood
+                )
+            }?.takeIf { GeoMath.isValidCoordinate(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } finally {
+            _uiState.update { it.copy(isGeocodingAddress = false) }
+        }
     }
 
     private fun startObservingTechnicianLocation(technicianUid: String) {
@@ -261,14 +346,10 @@ class MapViewModel @Inject constructor(
             serviceRepository.observeUserLocation(technicianUid)
                 .catch { /* Mantener última ubicación conocida si falla RTDB */ }
                 .collect { point ->
-                    if (point == null || !point.isValidCoord()) return@collect
+                    if (point == null || !GeoMath.isValidCoordinate(point)) return@collect
 
                     _uiState.update { it.copy(technicianLocation = point) }
-
-                    val destination = _uiState.value.clientLocation
-                    if (destination != null && destination.isValidCoord() && shouldRecalculateRoute(point)) {
-                        fetchOsrmRoute(point, destination)
-                    }
+                    processTechnicianLocationForNavigation(point)
                 }
         }
     }
@@ -291,15 +372,17 @@ class MapViewModel @Inject constructor(
             it.copy(
                 activeService = updatedOrder,
                 isTrackingLive = true,
+                followTechnician = true,
                 mapError = null
             )
         }
 
         val resolvedBody = notificationBody ?: buildString {
             append(DEFAULT_ON_WAY_BODY)
-            if (order.address.isNotBlank()) {
+            val fullAddr = order.fullAddress
+            if (fullAddr.isNotBlank()) {
                 append(" · ")
-                append(order.address)
+                append(fullAddr)
             }
         }
         val appContext = context.applicationContext
@@ -330,6 +413,17 @@ class MapViewModel @Inject constructor(
             }
         }
 
+        val currentOrigin = _uiState.value.technicianLocation
+        val currentDestination = _uiState.value.clientLocation
+        if (_uiState.value.activeRoute == null &&
+            currentOrigin != null &&
+            currentDestination != null &&
+            GeoMath.isValidCoordinate(currentOrigin) &&
+            GeoMath.isValidCoordinate(currentDestination)
+        ) {
+            calculateInAppRoute(currentOrigin, currentDestination, isReroute = false)
+        }
+
         if (locationService.hasLocationPermission()) {
             startLiveLocationUpdates(uid)
         }
@@ -339,14 +433,14 @@ class MapViewModel @Inject constructor(
         trackingJob?.cancel()
         trackingJob = viewModelScope.launch {
             val immediate = locationService.getCurrentLocation()
-            if (immediate != null && immediate.isValidCoord()) {
+            if (immediate != null && GeoMath.isValidCoordinate(immediate)) {
                 handleTechnicianGpsFix(uid, immediate)
             }
 
             locationService.startLocationUpdates(LIVE_TRACKING_INTERVAL_MS)
                 .catch { /* Ignorar errores transitorios del proveedor de ubicación */ }
                 .collect { point ->
-                    if (point.isValidCoord()) {
+                    if (GeoMath.isValidCoordinate(point)) {
                         handleTechnicianGpsFix(uid, point)
                     }
                 }
@@ -365,9 +459,60 @@ class MapViewModel @Inject constructor(
             serviceRepository.updateUserLocation(uid, point.lat, point.lng)
         }
 
-        val destination = _uiState.value.clientLocation
-        if (destination != null && destination.isValidCoord() && shouldRecalculateRoute(point)) {
-            fetchOsrmRoute(point, destination)
+        processTechnicianLocationForNavigation(point)
+    }
+
+    private fun processTechnicianLocationForNavigation(point: GeoPoint) {
+        val state = _uiState.value
+        val destination = state.clientLocation
+
+        if (state.activeRoute == null) {
+            if (destination != null &&
+                GeoMath.isValidCoordinate(destination) &&
+                !state.isCalculatingRoute
+            ) {
+                calculateInAppRoute(
+                    origin = point,
+                    destination = destination,
+                    isReroute = false
+                )
+            }
+            return
+        }
+
+        val nowMs = System.currentTimeMillis()
+        val snapshot = navigationEngine.onLocationUpdate(point, nowMs)
+
+        val liveDistanceKm = snapshot.remainingDistanceMeters
+            ?.takeIf { it.isFinite() && it >= 0.0 }
+            ?.div(1000.0)
+        val liveDurationMin = snapshot.remainingDurationSeconds
+            ?.takeIf { it >= 0 }
+            ?.let { secondsToDisplayMinutes(it.toDouble()) }
+
+        _uiState.update { current ->
+            current.copy(
+                navigationSnapshot = snapshot,
+                routeDistanceKm = liveDistanceKm ?: current.routeDistanceKm,
+                routeDurationMin = liveDurationMin ?: current.routeDurationMin
+            )
+        }
+
+        val isTechnicianOrAdmin =
+            state.currentRole == UserRole.TECHNICIAN || state.currentRole == UserRole.ADMIN
+        if (snapshot.shouldTriggerReroute &&
+            isTechnicianOrAdmin &&
+            destination != null &&
+            GeoMath.isValidCoordinate(destination) &&
+            !_uiState.value.isCalculatingRoute
+        ) {
+            val reroutingSnapshot = navigationEngine.markRerouteTriggered(nowMs)
+            _uiState.update { it.copy(navigationSnapshot = reroutingSnapshot) }
+            calculateInAppRoute(
+                origin = point,
+                destination = destination,
+                isReroute = true
+            )
         }
     }
 
@@ -389,9 +534,10 @@ class MapViewModel @Inject constructor(
 
         val resolvedBody = notificationBody ?: buildString {
             append(DEFAULT_ARRIVED_BODY)
-            if (order.address.isNotBlank()) {
+            val fullAddr = order.fullAddress
+            if (fullAddr.isNotBlank()) {
                 append(" · ")
-                append(order.address)
+                append(fullAddr)
             }
         }
         val appContext = context.applicationContext
@@ -454,21 +600,95 @@ class MapViewModel @Inject constructor(
         _uiState.update { it.copy(mapError = msg.ifBlank { null }) }
     }
 
-    fun onRouteCalculatedFromJs(distMeters: Double, durSeconds: Double) {
-        if (!distMeters.isFinite() || !durSeconds.isFinite() || distMeters <= 0.0) return
-        val distanceKm = distMeters / 1000.0
-        val durationMin = ceil(durSeconds / 60.0).toInt().coerceAtLeast(1)
-        _uiState.update {
-            it.copy(
-                isCalculatingRoute = false,
-                routeDistanceKm = distanceKm,
-                routeDurationMin = durationMin
-            )
+    fun onSelectTileLayer(layer: MapTileLayer) {
+        _uiState.update { it.copy(selectedTileLayer = layer) }
+    }
+
+    fun onTileLayerSyncedFromJs(jsKey: String) {
+        val resolved = MapTileLayer.fromJsKey(jsKey)
+        _uiState.update { it.copy(selectedTileLayer = resolved) }
+    }
+
+    fun onUserMapDragged() {
+        _uiState.update { state ->
+            if (state.followTechnician) state.copy(followTechnician = false) else state
         }
+    }
+
+    fun onRecenterAndFollow() {
+        _uiState.update { it.copy(followTechnician = true) }
     }
 
     fun onToggleFollow() {
         _uiState.update { it.copy(followTechnician = !it.followTechnician) }
+    }
+
+    fun onRequestInAppRoute() {
+        val state = _uiState.value
+        val origin = state.technicianLocation
+        val destination = state.clientLocation
+
+        if (origin != null &&
+            destination != null &&
+            GeoMath.isValidCoordinate(origin) &&
+            GeoMath.isValidCoordinate(destination)
+        ) {
+            calculateInAppRoute(
+                origin = origin,
+                destination = destination,
+                isReroute = false
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            var resolvedOrigin = _uiState.value.technicianLocation
+            var resolvedDestination = _uiState.value.clientLocation
+
+            val isTechnicianOrAdmin =
+                _uiState.value.currentRole == UserRole.TECHNICIAN ||
+                    _uiState.value.currentRole == UserRole.ADMIN
+
+            if (!GeoMath.isValidCoordinate(resolvedOrigin) &&
+                isTechnicianOrAdmin &&
+                locationService.hasLocationPermission()
+            ) {
+                val deviceLocation = locationService.getCurrentLocation()
+                if (deviceLocation != null && GeoMath.isValidCoordinate(deviceLocation)) {
+                    resolvedOrigin = deviceLocation
+                    _uiState.update { it.copy(technicianLocation = deviceLocation) }
+                }
+            }
+
+            if (!GeoMath.isValidCoordinate(resolvedDestination)) {
+                val order = _uiState.value.activeService
+                if (order != null && order.fullAddress.isNotBlank()) {
+                    val geocoded = geocodeOrderAddress(order)
+                    if (geocoded != null && GeoMath.isValidCoordinate(geocoded)) {
+                        resolvedDestination = geocoded
+                        _uiState.update { it.copy(clientLocation = geocoded) }
+                    }
+                }
+            }
+
+            val finalOrigin = resolvedOrigin
+            val finalDestination = resolvedDestination
+            if (finalOrigin != null &&
+                finalDestination != null &&
+                GeoMath.isValidCoordinate(finalOrigin) &&
+                GeoMath.isValidCoordinate(finalDestination)
+            ) {
+                calculateInAppRoute(
+                    origin = finalOrigin,
+                    destination = finalDestination,
+                    isReroute = false
+                )
+            }
+        }
+    }
+
+    fun recalculateRoute() {
+        onRequestInAppRoute()
     }
 
     fun onLocationPermissionGranted() {
@@ -478,7 +698,7 @@ class MapViewModel @Inject constructor(
             if (!isTechnicianOrAdmin) return@launch
 
             val location = locationService.getCurrentLocation()
-            if (location != null && location.isValidCoord()) {
+            if (location != null && GeoMath.isValidCoordinate(location)) {
                 _uiState.update { it.copy(technicianLocation = location) }
 
                 val uid = _uiState.value.currentUid
@@ -487,8 +707,12 @@ class MapViewModel @Inject constructor(
                 }
 
                 val destination = _uiState.value.clientLocation
-                if (destination != null && destination.isValidCoord()) {
-                    fetchOsrmRoute(location, destination)
+                if (destination != null && GeoMath.isValidCoordinate(destination)) {
+                    calculateInAppRoute(
+                        origin = location,
+                        destination = destination,
+                        isReroute = false
+                    )
                 }
             }
 
@@ -501,30 +725,30 @@ class MapViewModel @Inject constructor(
         }
     }
 
-    fun recalculateRoute() {
-        val origin = _uiState.value.technicianLocation
-        val destination = _uiState.value.clientLocation
-        if (origin != null && destination != null && origin.isValidCoord() && destination.isValidCoord()) {
-            lastRouteOrigin = null
-            fetchOsrmRoute(origin, destination)
-        }
-    }
-
     fun onClearMessage() {
         _uiState.update { it.copy(statusMessage = null, mapError = null) }
     }
 
-    private fun fetchOsrmRoute(origin: GeoPoint, destination: GeoPoint) {
-        if (!origin.isValidCoord() || !destination.isValidCoord()) return
+    private fun calculateInAppRoute(
+        origin: GeoPoint,
+        destination: GeoPoint,
+        isReroute: Boolean
+    ) {
+        if (!GeoMath.isValidCoordinate(origin) || !GeoMath.isValidCoordinate(destination)) return
 
-        lastRouteOrigin = origin
         routeJob?.cancel()
         routeJob = viewModelScope.launch {
-            _uiState.update { it.copy(isCalculatingRoute = true) }
+            val calculatingSnapshot = navigationEngine.onRouteCalculating(isReroute)
+            _uiState.update {
+                it.copy(
+                    isCalculatingRoute = true,
+                    navigationSnapshot = calculatingSnapshot
+                )
+            }
 
-            val parsedRoute = try {
+            val calculatedRoute = try {
                 withContext(Dispatchers.IO) {
-                    requestOsrmDrivingRoute(origin, destination)
+                    routeProvider.calculateRoute(origin, destination)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -532,92 +756,44 @@ class MapViewModel @Inject constructor(
                 null
             }
 
-            if (parsedRoute != null) {
-                _uiState.update {
-                    it.copy(
+            if (calculatedRoute != null) {
+                val loadedSnapshot = navigationEngine.onRouteLoaded(
+                    route = calculatedRoute,
+                    nowMs = System.currentTimeMillis()
+                )
+                val totalDistanceMeters = loadedSnapshot.remainingDistanceMeters
+                    ?: calculatedRoute.totalDistanceMeters
+                val totalDurationSeconds = loadedSnapshot.remainingDurationSeconds?.toDouble()
+                    ?: calculatedRoute.totalDurationSeconds
+
+                val distanceKm = totalDistanceMeters
+                    .takeIf { it.isFinite() && it >= 0.0 }
+                    ?.div(1000.0)
+                val durationMin = totalDurationSeconds
+                    .takeIf { it.isFinite() && it >= 0.0 }
+                    ?.let { secondsToDisplayMinutes(it) }
+
+                _uiState.update { state ->
+                    state.copy(
                         isCalculatingRoute = false,
-                        routeGeoJsonCoords = parsedRoute.coordinatesJson,
-                        routeDistanceKm = parsedRoute.distanceKm,
-                        routeDurationMin = parsedRoute.durationMin,
+                        activeRoute = calculatedRoute,
+                        routeDrawVersion = state.routeDrawVersion + 1,
+                        shouldFitBoundsOnNextDraw = !isReroute,
+                        navigationSnapshot = loadedSnapshot,
+                        routeDistanceKm = distanceKm,
+                        routeDurationMin = durationMin,
                         mapError = null
                     )
                 }
             } else {
-                // Fallback limpio: deja routeGeoJsonCoords = null para que MapScreen invoque window.drawRoute(...)
-                _uiState.update {
-                    it.copy(
+                _uiState.update { state ->
+                    state.copy(
                         isCalculatingRoute = false,
-                        routeGeoJsonCoords = null
+                        navigationSnapshot = navigationEngine.currentSnapshot()
                     )
                 }
             }
         }
-    }
-
-    private fun requestOsrmDrivingRoute(origin: GeoPoint, destination: GeoPoint): OsrmRouteResult? {
-        val urlString = String.format(
-            Locale.US,
-            "%s/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson",
-            OSRM_BASE_URL,
-            origin.lng,
-            origin.lat,
-            destination.lng,
-            destination.lat
-        )
-
-        var connection: HttpURLConnection? = null
-        return try {
-            connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = OSRM_TIMEOUT_MS
-                readTimeout = OSRM_TIMEOUT_MS
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "VanVaultAndroid/1.0")
-            }
-
-            if (connection.responseCode !in 200..299) {
-                return null
-            }
-
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val routes = json.optJSONArray("routes") ?: return null
-            if (routes.length() == 0) return null
-
-            val firstRoute = routes.optJSONObject(0) ?: return null
-            val distanceMeters = firstRoute.optDouble("distance", Double.NaN)
-            val durationSeconds = firstRoute.optDouble("duration", Double.NaN)
-            val geometry = firstRoute.optJSONObject("geometry") ?: return null
-            val coords = geometry.optJSONArray("coordinates") ?: return null
-            if (coords.length() < 2) return null
-
-            val distanceKm = if (distanceMeters.isFinite() && distanceMeters >= 0.0) {
-                distanceMeters / 1000.0
-            } else {
-                null
-            }
-            val durationMin = if (durationSeconds.isFinite() && durationSeconds >= 0.0) {
-                ceil(durationSeconds / 60.0).toInt().coerceAtLeast(1)
-            } else {
-                null
-            }
-
-            OsrmRouteResult(
-                coordinatesJson = coords.toString(),
-                distanceKm = distanceKm,
-                durationMin = durationMin
-            )
-        } catch (_: Exception) {
-            null
-        } finally {
-            connection?.disconnect()
-        }
-    }
-
-    private fun shouldRecalculateRoute(newOrigin: GeoPoint): Boolean {
-        val previous = lastRouteOrigin ?: return true
-        if (_uiState.value.routeGeoJsonCoords.isNullOrBlank()) return true
-        return haversineMeters(previous, newOrigin) >= RECALCULATE_DISTANCE_METERS
     }
 
     private fun stopLiveTracking() {
@@ -630,22 +806,13 @@ class MapViewModel @Inject constructor(
         techLocationObserverJob?.cancel()
         trackingJob?.cancel()
         routeJob?.cancel()
+        geocodeJob?.cancel()
         super.onCleared()
     }
 
-    private data class OsrmRouteResult(
-        val coordinatesJson: String,
-        val distanceKm: Double?,
-        val durationMin: Int?
-    )
-
     companion object {
-        private const val OSRM_BASE_URL = "https://router.project-osrm.org/route/v1/driving"
-        private const val OSRM_TIMEOUT_MS = 8_000
-        private const val LIVE_TRACKING_INTERVAL_MS = 10_000L
+        private const val LIVE_TRACKING_INTERVAL_MS = 4_000L
         private const val SERVICES_LOAD_TIMEOUT_MS = 4_000L
-        private const val RECALCULATE_DISTANCE_METERS = 150.0
-        private const val EARTH_RADIUS_METERS = 6_371_000.0
 
         private const val DEFAULT_ON_WAY_TITLE = "Técnico en camino"
         private const val DEFAULT_ON_WAY_BODY = "El técnico asignado ya se dirige a tu ubicación."
@@ -653,20 +820,9 @@ class MapViewModel @Inject constructor(
         private const val DEFAULT_ARRIVED_BODY = "Tu técnico asignado se encuentra en el punto de servicio."
         private const val DEFAULT_STATUS_UPDATE_ERROR = "No se pudo sincronizar el estado del servicio."
 
-        private fun GeoPoint.isValidCoord(): Boolean =
-            lat.isFinite() &&
-                lng.isFinite() &&
-                lat in -90.0..90.0 &&
-                lng in -180.0..180.0 &&
-                !(lat == 0.0 && lng == 0.0)
-
-        private fun haversineMeters(a: GeoPoint, b: GeoPoint): Double {
-            val dLat = Math.toRadians(b.lat - a.lat)
-            val dLng = Math.toRadians(b.lng - a.lng)
-            val lat1 = Math.toRadians(a.lat)
-            val lat2 = Math.toRadians(b.lat)
-            val h = sin(dLat / 2.0).pow(2) + cos(lat1) * cos(lat2) * sin(dLng / 2.0).pow(2)
-            return 2.0 * EARTH_RADIUS_METERS * atan2(sqrt(h), sqrt(1.0 - h))
+        private fun secondsToDisplayMinutes(seconds: Double): Int {
+            if (!seconds.isFinite() || seconds <= 0.0) return 0
+            return ceil(seconds / 60.0).toInt().coerceAtLeast(1)
         }
     }
 }

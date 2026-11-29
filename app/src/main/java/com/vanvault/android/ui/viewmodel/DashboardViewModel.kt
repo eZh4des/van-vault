@@ -2,7 +2,9 @@ package com.vanvault.android.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.vanvault.android.data.migration.InventoryOneTimeNormalizer
 import com.vanvault.android.domain.model.DashboardSnapshot
+import com.vanvault.android.domain.model.GeoPoint
 import com.vanvault.android.domain.model.ServiceOrder
 import com.vanvault.android.domain.model.ServiceStatus
 import com.vanvault.android.domain.model.UserProfile
@@ -32,8 +34,7 @@ import javax.inject.Inject
  *
  * Orquesta los datos reactivos para los 3 paneles por rol (Técnico, Administrador y Cliente):
  *  - Perfil autenticado y bandera `isSuperAdmin` vía [ObserveUserProfileUseCase].
- *  - Órdenes de servicio vía [ServiceRepository] con fallback automático a
- *    [ServiceRepository.sampleOrdersForDemo] cuando RTDB está vacío o sin conexión.
+ *  - Órdenes de servicio reales vía [ServiceRepository] (sin datos ficticios/demo).
  *  - Resumen de usuarios vía [UserRepository.observeAllUsers] (solo cuando el rol es ADMIN).
  *  - Snapshot de métricas vía [GetDashboardSnapshotUseCase].
  */
@@ -43,7 +44,8 @@ class DashboardViewModel @Inject constructor(
     private val observeUserProfile: ObserveUserProfileUseCase,
     private val serviceRepository: ServiceRepository,
     private val userRepository: UserRepository,
-    private val getDashboardSnapshot: GetDashboardSnapshotUseCase
+    private val getDashboardSnapshot: GetDashboardSnapshotUseCase,
+    private val inventoryOneTimeNormalizer: InventoryOneTimeNormalizer
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DashboardUiState())
@@ -73,6 +75,11 @@ class DashboardViewModel @Inject constructor(
                 .collect { profile ->
                     profileFlow.value = profile
                     profileLoadedFlow.value = true
+                    if (profile?.role?.canManageInventory == true) {
+                        viewModelScope.launch {
+                            inventoryOneTimeNormalizer.runIfNeeded()
+                        }
+                    }
                 }
         }
     }
@@ -80,11 +87,9 @@ class DashboardViewModel @Inject constructor(
     private fun observeServicesStream() {
         viewModelScope.launch {
             serviceRepository.observeServices()
-                .catch { emit(ServiceRepository.sampleOrdersForDemo()) }
+                .catch { emit(emptyList()) }
                 .collect { orders ->
-                    servicesFlow.value = orders.ifEmpty {
-                        ServiceRepository.sampleOrdersForDemo()
-                    }
+                    servicesFlow.value = orders
                     servicesLoadedFlow.value = true
                 }
         }
@@ -120,42 +125,39 @@ class DashboardViewModel @Inject constructor(
                 localOrderOverrides
             ) { (profile, profileLoaded), (rawServices, servicesLoaded), (users, adminUsersLoaded), overrides ->
                 val effectiveOrders = rawServices
-                    .ifEmpty { ServiceRepository.sampleOrdersForDemo() }
                     .map { order -> overrides[order.id] ?: order }
 
                 val uid = profile?.uid.orEmpty()
 
-                // Pendientes: ordenados del más antiguo al más reciente (createdAt ascendente)
+                // Pendientes reales: ordenados del más antiguo al más reciente (createdAt ascendente)
                 val pendingJobs = effectiveOrders
                     .filter { order ->
                         order.status in ACTIVE_PENDING_STATUSES && (
                             order.status == ServiceStatus.PENDING ||
+                                order.status == ServiceStatus.PENDING_QUOTE ||
                                 order.technicianId.isBlank() ||
-                                order.technicianId == uid ||
-                                order.id.startsWith(DEMO_ORDER_PREFIX)
+                                (uid.isNotBlank() && order.technicianId == uid)
                             )
                     }
                     .sortedBy { it.createdAt }
 
-                // Realizados: historial completado ordenado del más reciente al más antiguo
-                val allCompleted = effectiveOrders.filter { it.status == ServiceStatus.COMPLETED }
-                val ownCompleted = if (uid.isNotBlank()) {
-                    allCompleted.filter { it.technicianId == uid }
+                // Realizados reales del técnico autenticado
+                val completedJobs = if (uid.isNotBlank()) {
+                    effectiveOrders
+                        .filter { it.status == ServiceStatus.COMPLETED && it.technicianId == uid }
+                        .sortedByDescending { it.createdAt }
                 } else {
                     emptyList()
                 }
-                val completedJobs = (if (ownCompleted.isNotEmpty()) ownCompleted else allCompleted)
-                    .sortedByDescending { it.createdAt }
 
-                // Contratados/pagados para el cliente
-                val nonCancelled = effectiveOrders.filter { it.status != ServiceStatus.CANCELLED }
-                val ownClientJobs = if (uid.isNotBlank()) {
-                    nonCancelled.filter { it.clientId == uid }
+                // Contratados/pagados reales del cliente autenticado
+                val contractedJobs = if (uid.isNotBlank()) {
+                    effectiveOrders
+                        .filter { it.status != ServiceStatus.CANCELLED && it.clientId == uid }
+                        .sortedByDescending { it.createdAt }
                 } else {
                     emptyList()
                 }
-                val contractedJobs = (if (ownClientJobs.isNotEmpty()) ownClientJobs else nonCancelled)
-                    .sortedByDescending { it.createdAt }
 
                 val isAdminReady = profile?.role != UserRole.ADMIN || adminUsersLoaded
 
@@ -196,7 +198,7 @@ class DashboardViewModel @Inject constructor(
         viewModelScope.launch {
             delay(OFFLINE_FALLBACK_TIMEOUT_MS)
             if (!servicesLoadedFlow.value) {
-                servicesFlow.value = ServiceRepository.sampleOrdersForDemo()
+                servicesFlow.value = emptyList()
                 servicesLoadedFlow.value = true
             }
             if (!profileLoadedFlow.value) {
@@ -233,18 +235,8 @@ class DashboardViewModel @Inject constructor(
                 technicianName = profile?.displayName
             )
 
-            val updatedOrder = order.copy(
-                status = ServiceStatus.ACCEPTED,
-                technicianId = profile?.uid ?: order.technicianId,
-                technicianName = profile?.displayName ?: order.technicianName
-            )
-
-            if (result.isSuccess || order.id.startsWith(DEMO_ORDER_PREFIX)) {
-                if (result.isSuccess) {
-                    localOrderOverrides.update { it - order.id }
-                } else {
-                    localOrderOverrides.update { it + (order.id to updatedOrder) }
-                }
+            if (result.isSuccess) {
+                localOrderOverrides.update { it - order.id }
                 _uiState.update {
                     it.copy(
                         isUpdatingJob = false,
@@ -278,14 +270,8 @@ class DashboardViewModel @Inject constructor(
                 technicianName = profile?.displayName
             )
 
-            val cancelledOrder = order.copy(status = ServiceStatus.CANCELLED)
-
-            if (result.isSuccess || order.id.startsWith(DEMO_ORDER_PREFIX)) {
-                if (result.isSuccess) {
-                    localOrderOverrides.update { it - order.id }
-                } else {
-                    localOrderOverrides.update { it + (order.id to cancelledOrder) }
-                }
+            if (result.isSuccess) {
+                localOrderOverrides.update { it - order.id }
                 _uiState.update {
                     it.copy(
                         isUpdatingJob = false,
@@ -300,6 +286,52 @@ class DashboardViewModel @Inject constructor(
                         selectedJobForDetail = null,
                         actionMessage = result.exceptionOrNull()?.localizedMessage
                             ?: "No se pudo cancelar el trabajo. Intenta de nuevo."
+                    )
+                }
+            }
+        }
+    }
+
+    fun onRespondToQuote(
+        order: ServiceOrder,
+        accepted: Boolean,
+        address: String = "",
+        neighborhood: String = "",
+        clientLocation: GeoPoint? = null
+    ) {
+        if (_uiState.value.isUpdatingJob) return
+        if (accepted && (address.isBlank() || neighborhood.isBlank())) {
+            _uiState.update {
+                it.copy(actionMessage = "Ingresa la dirección y el barrio o condominio para aceptar la cotización.")
+            }
+            return
+        }
+        _uiState.update { it.copy(isUpdatingJob = true) }
+        viewModelScope.launch {
+            val result = serviceRepository.respondToQuote(
+                serviceId = order.id,
+                accepted = accepted,
+                address = address.trim(),
+                neighborhood = neighborhood.trim(),
+                clientLocation = clientLocation
+            )
+            if (result.isSuccess) {
+                _uiState.update {
+                    it.copy(
+                        isUpdatingJob = false,
+                        actionMessage = if (accepted) {
+                            "Cotización aceptada. Tu técnico ya puede iniciar la ruta hacia tu dirección."
+                        } else {
+                            "Cotización rechazada."
+                        }
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isUpdatingJob = false,
+                        actionMessage = result.exceptionOrNull()?.localizedMessage
+                            ?: "No se pudo registrar tu respuesta. Intenta de nuevo."
                     )
                 }
             }
@@ -340,11 +372,12 @@ class DashboardViewModel @Inject constructor(
     )
 
     companion object {
-        private const val DEMO_ORDER_PREFIX = "srv-demo-"
         private const val OFFLINE_FALLBACK_TIMEOUT_MS = 1_500L
 
         private val ACTIVE_PENDING_STATUSES = setOf(
             ServiceStatus.PENDING,
+            ServiceStatus.PENDING_QUOTE,
+            ServiceStatus.QUOTED,
             ServiceStatus.ACCEPTED,
             ServiceStatus.IN_TRANSIT,
             ServiceStatus.ARRIVED

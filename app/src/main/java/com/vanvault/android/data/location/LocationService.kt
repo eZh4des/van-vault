@@ -151,7 +151,7 @@ class LocationService @Inject constructor(
     )
 
     companion object {
-        private const val DEFAULT_UPDATE_INTERVAL_MS = 10_000L
+        private const val DEFAULT_UPDATE_INTERVAL_MS = 4_000L
         private const val MIN_ALLOWED_INTERVAL_MS = 1_000L
         private const val MIN_FASTEST_INTERVAL_MS = 500L
         private const val CURRENT_LOCATION_TIMEOUT_MS = 10_000L
