@@ -191,6 +191,38 @@ class ProductRepositoryImpl @Inject constructor(
         Unit
     }.onFailure { if (it is CancellationException) throw it }
 
+    override suspend fun decrementInventoryQuantities(
+        productQuantities: Map<String, Int>
+    ): Result<Unit> = runCatching {
+        val validEntries = productQuantities.entries
+            .filter { (productId, qty) -> productId.isNotBlank() && qty > 0 }
+        if (validEntries.isEmpty()) return@runCatching
+
+        val inventoryRef = database.getReference(INVENTORY_PATH)
+        val snapshots = coroutineScope {
+            validEntries.map { (productId, qtyToDeduct) ->
+                async {
+                    val snapshot = inventoryRef.child(productId).get().await()
+                    Triple(productId, qtyToDeduct, snapshot)
+                }
+            }.awaitAll()
+        }
+
+        val updates = mutableMapOf<String, Any?>()
+        for ((productId, qtyToDeduct, snapshot) in snapshots) {
+            if (snapshot.exists()) {
+                val currentQty = parseInt(snapshot.child("quantity").value)
+                val newQty = (currentQty - qtyToDeduct).coerceAtLeast(0)
+                updates["$INVENTORY_PATH/$productId/quantity"] = newQty
+            }
+        }
+
+        if (updates.isNotEmpty()) {
+            database.getReference().updateChildren(updates).await()
+        }
+        Unit
+    }.onFailure { if (it is CancellationException) throw it }
+
     // ---------- Internals ----------
 
     /**

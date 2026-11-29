@@ -26,4 +26,5 @@ interface ProductRepository {
     suspend fun save(product: Product): Result<Unit>
     suspend fun update(product: Product): Result<Unit>
     suspend fun delete(id: String): Result<Unit>
+    suspend fun decrementInventoryQuantities(productQuantities: Map<String, Int>): Result<Unit>
 }
